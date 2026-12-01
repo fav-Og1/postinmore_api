@@ -1,0 +1,498 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum MembershipRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum MembershipStatus {
+  ACTIVE
+  SUSPENDED
+  REVOKED
+}
+
+enum ChallengeType {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+enum PublishingCategory {
+  GLOBAL
+  SOCIAL
+  COMMUNITY_MESSAGING
+  PUBLISHING_PLATFORMS
+}
+
+enum OrganizationPermission {
+  VIEW_CONTENT
+  CREATE_CONTENT
+  EDIT_CONTENT
+  DELETE_CONTENT
+  SUBMIT_FOR_APPROVAL
+  APPROVE_CONTENT
+  REJECT_CONTENT
+  PUBLISH_NOW
+  SCHEDULE_PUBLISHING
+  MANAGE_DESTINATIONS
+  CONNECT_INTEGRATIONS
+  ASSIGN_DESTINATIONS
+  MANAGE_MEMBERS
+  MANAGE_INVITATIONS
+  MANAGE_SUBSCRIPTION
+  VIEW_ANALYTICS
+  VIEW_AUDIT_LOGS
+}
+
+enum CategoryRoleType {
+  ADMIN
+  REVIEWER
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  CANCELLED
+  EXPIRED
+}
+
+enum ExternalPlatform {
+  FACEBOOK
+  INSTAGRAM
+  TIKTOK
+  X
+  LINKEDIN
+  THREADS
+  PINTEREST
+  YOUTUBE
+  BLUESKY
+  MASTODON
+  TUMBLR
+  VK
+  ODNOKLASSNIKI
+  WECHAT
+  DOUYIN
+  WHATSAPP
+  TELEGRAM
+  DISCORD
+  LINE
+  KAKAOTALK
+  ZALO
+  REDDIT
+  WORDPRESS
+  GHOST
+  DEV_COMMUNITY
+  MEDIUM
+  SUBSTACK
+  NAVER_CAFE
+}
+
+enum PlatformAccountStatus {
+  ACTIVE
+  DISCONNECTED
+}
+
+enum SubscriptionTier {
+  FREE
+  TEAM_2_20
+  TEAM_21_50
+  TEAM_51_100
+}
+
+enum BillingInterval {
+  MONTHLY
+  BIANNUALLY
+  ANNUALLY
+}
+
+enum BillingCurrency {
+  USD
+  NGN
+}
+
+enum LocalSubscriptionStatus {
+  FREE
+  PENDING_PAYMENT
+  ACTIVE
+  NON_RENEWING
+  PAST_DUE
+  ATTENTION
+  GRACE_PERIOD
+  EXPIRED
+  CANCELLED
+  INCOMPLETE
+}
+
+enum PaymentTransactionStatus {
+  INITIALIZING
+  PENDING
+  SUCCESS
+  FAILED
+  ABANDONED
+  UNKNOWN
+}
+
+enum UsageReservationStatus {
+  RESERVED
+  FINALIZED
+  RELEASED
+  EXPIRED
+}
+
+enum AuthProvider {
+  GOOGLE
+  FACEBOOK
+  TIKTOK
+}
+
+model User {
+  id                 String       @id @default(uuid()) @db.Uuid
+  email              String       @unique @db.VarChar(320)
+  passwordHash       String       @db.VarChar(255)
+  displayName        String       @db.VarChar(120)
+  emailVerifiedAt    DateTime?    @db.Timestamptz(3)
+  createdAt          DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime     @updatedAt @db.Timestamptz(3)
+  ownedOrganizations Organization[] @relation("OrganizationOwner")
+  memberships        Membership[]
+  sessions           Session[]
+  challenges         OneTimeChallenge[]
+  auditEvents        AuditLog[] @relation("AuditActor")
+  grantedPermissions MembershipPermission[] @relation("PermissionGrantor")
+  grantedCategoryRoles MembershipCategoryRole[] @relation("CategoryRoleGrantor")
+  destinationAssignments DestinationAssignment[] @relation("DestinationAssignmentGrantor")
+  sentInvitations OrganizationInvitation[] @relation("InvitationInviter")
+  acceptedInvitations OrganizationInvitation[] @relation("InvitationAccepter")
+  initiatedPayments PaymentTransaction[] @relation("PaymentInitiator")
+  oauthIdentities OAuthIdentity[]
+
+  @@index([createdAt])
+}
+
+model Organization {
+  id          String       @id @default(uuid()) @db.Uuid
+  name        String       @db.VarChar(160)
+  timezone    String       @default("UTC") @db.VarChar(64)
+  ownerUserId String       @db.Uuid
+  createdAt   DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime     @updatedAt @db.Timestamptz(3)
+  owner       User         @relation("OrganizationOwner", fields: [ownerUserId], references: [id], onDelete: Restrict)
+  memberships Membership[]
+  permissionGrants MembershipPermission[]
+  categoryRoleGrants MembershipCategoryRole[]
+  invitations OrganizationInvitation[]
+  auditEvents AuditLog[]
+  platformAccounts PlatformAccount[]
+  destinationAssignments DestinationAssignment[]
+  billingCustomer BillingCustomer?
+  subscriptions OrganizationSubscription[]
+  paymentTransactions PaymentTransaction[]
+  usageReservations UsageReservation[]
+  usageRecords UsageRecord[]
+
+  @@index([ownerUserId])
+  @@index([createdAt])
+}
+
+model PlatformAccount {
+  id             String                @id @default(uuid()) @db.Uuid
+  organizationId String                @db.Uuid
+  platform       ExternalPlatform
+  externalAccountId String             @db.VarChar(255)
+  displayName    String                @db.VarChar(160)
+  status         PlatformAccountStatus @default(ACTIVE)
+  createdAt      DateTime              @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime              @updatedAt @db.Timestamptz(3)
+  organization   Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  assignments    DestinationAssignment[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, platform, externalAccountId])
+  @@index([organizationId, status, platform])
+}
+
+model DestinationAssignment {
+  id              String         @id @default(uuid()) @db.Uuid
+  organizationId  String         @db.Uuid
+  membershipId    String         @db.Uuid
+  platformAccountId String       @db.Uuid
+  platform        ExternalPlatform
+  assignedByUserId String        @db.Uuid
+  createdAt       DateTime       @default(now()) @db.Timestamptz(3)
+  organization    Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  membership      Membership     @relation(fields: [organizationId, membershipId], references: [organizationId, id], onDelete: Cascade)
+  platformAccount PlatformAccount @relation(fields: [organizationId, platformAccountId], references: [organizationId, id], onDelete: Cascade)
+  assignedBy      User           @relation("DestinationAssignmentGrantor", fields: [assignedByUserId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, membershipId, platform])
+  @@unique([organizationId, platformAccountId])
+  @@index([organizationId, membershipId])
+  @@index([organizationId, platform])
+}
+
+model OrganizationInvitation {
+  id             String           @id @default(uuid()) @db.Uuid
+  organizationId String           @db.Uuid
+  email          String           @db.VarChar(320)
+  role           MembershipRole   @default(MEMBER)
+  tokenHash      String           @unique @db.Char(64)
+  status         InvitationStatus @default(PENDING)
+  invitedByUserId String          @db.Uuid
+  acceptedUserId String?          @db.Uuid
+  expiresAt      DateTime         @db.Timestamptz(3)
+  acceptedAt     DateTime?        @db.Timestamptz(3)
+  cancelledAt    DateTime?        @db.Timestamptz(3)
+  createdAt      DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime         @updatedAt @db.Timestamptz(3)
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invitedBy      User             @relation("InvitationInviter", fields: [invitedByUserId], references: [id], onDelete: Restrict)
+  acceptedUser   User?            @relation("InvitationAccepter", fields: [acceptedUserId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, email, status])
+  @@index([organizationId, status, expiresAt])
+  @@index([email, status, expiresAt])
+}
+
+model Membership {
+  id             String           @id @default(uuid()) @db.Uuid
+  organizationId String           @db.Uuid
+  userId         String           @db.Uuid
+  role           MembershipRole  @default(MEMBER)
+  status         MembershipStatus @default(ACTIVE)
+  joinedAt       DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime         @updatedAt @db.Timestamptz(3)
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permissions    MembershipPermission[]
+  categoryRoles  MembershipCategoryRole[]
+  destinationAssignments DestinationAssignment[]
+
+  @@unique([organizationId, userId])
+  @@unique([organizationId, id])
+  @@index([userId, status])
+  @@index([organizationId, status, role])
+}
+
+model MembershipPermission {
+  id             String                @id @default(uuid()) @db.Uuid
+  organizationId String                @db.Uuid
+  membershipId   String                @db.Uuid
+  permission     OrganizationPermission
+  category       PublishingCategory    @default(GLOBAL)
+  grantedByUserId String               @db.Uuid
+  createdAt      DateTime              @default(now()) @db.Timestamptz(3)
+  organization   Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  membership     Membership            @relation(fields: [organizationId, membershipId], references: [organizationId, id], onDelete: Cascade)
+  grantedBy      User                  @relation("PermissionGrantor", fields: [grantedByUserId], references: [id], onDelete: Restrict)
+
+  @@unique([membershipId, permission, category])
+  @@index([organizationId, permission, category])
+}
+
+model MembershipCategoryRole {
+  id             String             @id @default(uuid()) @db.Uuid
+  organizationId String             @db.Uuid
+  membershipId   String             @db.Uuid
+  category       PublishingCategory
+  role           CategoryRoleType
+  grantedByUserId String            @db.Uuid
+  createdAt      DateTime           @default(now()) @db.Timestamptz(3)
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  membership     Membership         @relation(fields: [organizationId, membershipId], references: [organizationId, id], onDelete: Cascade)
+  grantedBy      User               @relation("CategoryRoleGrantor", fields: [grantedByUserId], references: [id], onDelete: Restrict)
+
+  @@unique([membershipId, category, role])
+  @@index([organizationId, category, role])
+}
+
+model Session {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @db.Uuid
+  refreshTokenHash String    @unique @db.Char(64)
+  createdAt        DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt        DateTime  @db.Timestamptz(3)
+  lastUsedAt       DateTime? @db.Timestamptz(3)
+  revokedAt        DateTime? @db.Timestamptz(3)
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+}
+
+model OneTimeChallenge {
+  id           String       @id @default(uuid()) @db.Uuid
+  userId       String       @db.Uuid
+  type         ChallengeType
+  codeHash     String       @db.Char(64)
+  attempts     Int          @default(0)
+  expiresAt    DateTime     @db.Timestamptz(3)
+  cooldownUntil DateTime    @db.Timestamptz(3)
+  consumedAt   DateTime?    @db.Timestamptz(3)
+  createdAt    DateTime     @default(now()) @db.Timestamptz(3)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type, consumedAt, createdAt])
+  @@index([expiresAt])
+}
+
+model AuditLog {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  actorUserId    String?      @db.Uuid
+  action         String       @db.VarChar(100)
+  resourceType   String       @db.VarChar(100)
+  resourceId     String       @db.VarChar(128)
+  metadata       Json?
+  correlationId  String?      @db.VarChar(128)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  actor          User?        @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([actorUserId, createdAt])
+  @@index([resourceType, resourceId])
+}
+
+model BillingPlan {
+  id               String          @id @default(uuid()) @db.Uuid
+  tier             SubscriptionTier
+  interval         BillingInterval
+  currency         BillingCurrency
+  amountMinor      Int
+  paystackPlanCode String          @db.VarChar(255)
+  name             String          @db.VarChar(160)
+  entitlements     Json
+  version          Int             @default(1)
+  effectiveAt      DateTime        @default(now()) @db.Timestamptz(3)
+  active           Boolean         @default(true)
+  createdAt        DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime        @updatedAt @db.Timestamptz(3)
+  subscriptions    OrganizationSubscription[]
+  paymentTransactions PaymentTransaction[]
+
+  @@unique([tier, interval, currency, version, effectiveAt])
+  @@index([active, tier, interval, currency])
+}
+
+model OrganizationSubscription {
+  id                    String                  @id @default(uuid()) @db.Uuid
+  organizationId        String                  @unique @db.Uuid
+  planId                String?                 @db.Uuid
+  tier                  SubscriptionTier        @default(FREE)
+  status                LocalSubscriptionStatus @default(FREE)
+  interval              BillingInterval?
+  currency              BillingCurrency         @default(USD)
+  providerCustomerCode  String?                 @db.VarChar(255)
+  providerSubscriptionCode String?              @db.VarChar(255)
+  providerPlanCode      String?                 @db.VarChar(255)
+  providerStatus        String?                 @db.VarChar(64)
+  currentPeriodStart    DateTime?               @db.Timestamptz(3)
+  currentPeriodEnd      DateTime?               @db.Timestamptz(3)
+  nextPaymentAt         DateTime?               @db.Timestamptz(3)
+  graceEndsAt           DateTime?               @db.Timestamptz(3)
+  renews                Boolean                 @default(true)
+  cancelledAt           DateTime?               @db.Timestamptz(3)
+  lastSyncedAt          DateTime?               @db.Timestamptz(3)
+  createdAt             DateTime                @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime                @updatedAt @db.Timestamptz(3)
+  organization          Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  plan                  BillingPlan?            @relation(fields: [planId], references: [id], onDelete: Restrict)
+  paymentTransactions   PaymentTransaction[]
+
+  @@index([status, tier])
+  @@index([providerSubscriptionCode])
+}
+
+model OAuthIdentity {
+  id             String       @id @default(uuid()) @db.Uuid
+  userId         String       @db.Uuid
+  provider       AuthProvider
+  providerUserId String       @db.VarChar(255)
+  providerEmail  String?      @db.VarChar(320)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerUserId])
+  @@index([userId, provider])
+  @@index([providerEmail])
+}
+
+model BillingCustomer {
+  id                   String       @id @default(uuid()) @db.Uuid
+  organizationId       String       @unique @db.Uuid
+  billingEmail         String       @db.VarChar(320)
+  providerCustomerCode String       @unique @db.VarChar(255)
+  providerCustomerId   String?      @db.VarChar(255)
+  createdAt            DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime     @updatedAt @db.Timestamptz(3)
+  organization         Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([billingEmail])
+}
+
+model PaymentTransaction {
+  id                    String                 @id @default(uuid()) @db.Uuid
+  organizationId        String                 @db.Uuid
+  subscriptionId        String?                @db.Uuid
+  planId                String                 @db.Uuid
+  initiatedByUserId     String                 @db.Uuid
+  internalReference     String                 @unique @db.VarChar(128)
+  providerTransactionId String?                @unique @db.VarChar(255)
+  amountMinor           Int
+  currency              BillingCurrency
+  status                PaymentTransactionStatus @default(INITIALIZING)
+  authorizationUrl      String?                @db.VarChar(2048)
+  accessCode            String?                @db.VarChar(255)
+  providerResponse      Json?
+  expiresAt             DateTime               @db.Timestamptz(3)
+  verifiedAt            DateTime?              @db.Timestamptz(3)
+  createdAt             DateTime               @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime               @updatedAt @db.Timestamptz(3)
+  organization          Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  subscription          OrganizationSubscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  plan                  BillingPlan            @relation(fields: [planId], references: [id], onDelete: Restrict)
+  initiatedBy           User                   @relation("PaymentInitiator", fields: [initiatedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, status, createdAt])
+  @@index([expiresAt, status])
+}
+
+model UsageReservation {
+  id             String               @id @default(uuid()) @db.Uuid
+  organizationId String               @db.Uuid
+  operationKey   String               @db.VarChar(255)
+  allowanceDate  String               @db.Char(10)
+  status         UsageReservationStatus @default(RESERVED)
+  expiresAt      DateTime             @db.Timestamptz(3)
+  finalizedAt    DateTime?            @db.Timestamptz(3)
+  createdAt      DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime             @updatedAt @db.Timestamptz(3)
+  organization   Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, operationKey])
+  @@index([organizationId, allowanceDate, status])
+  @@index([expiresAt, status])
+}
+
+model UsageRecord {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  operationKey   String       @db.VarChar(255)
+  action         String       @db.VarChar(100)
+  allowanceDate  String       @db.Char(10)
+  metadata       Json?
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, operationKey])
+  @@index([organizationId, allowanceDate, createdAt])
+  @@index([organizationId, action, createdAt])
+}

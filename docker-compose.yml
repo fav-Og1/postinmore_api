@@ -1,0 +1,53 @@
+name: digital-saturation-local
+
+services:
+  postgres:
+    image: postgres:17
+    container_name: digital-saturation-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-digital_saturation}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-digital_saturation}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: digital-saturation-redis
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+#   seaweedfs:
+#     image: chrislusf/seaweedfs:4.55
+#     container_name: digital-saturation-seaweedfs
+#     restart: unless-stopped
+#     environment:
+#       AWS_ACCESS_KEY_ID: ${OBJECT_STORAGE_ACCESS_KEY:-local_s3_access_key}
+#       AWS_SECRET_ACCESS_KEY: ${OBJECT_STORAGE_SECRET_KEY:-local_s3_secret_key}
+#     command: ["server", "-s3", "-dir=/data", "-s3.port=8333", "-ip=0.0.0.0"]
+#     ports:
+#       - "${OBJECT_STORAGE_PORT:-8333}:8333"
+#     volumes:
+#       - object_storage_data:/data
+
+volumes:
+  postgres_data:
+  redis_data:
+  # object_storage_data:
+

@@ -1,0 +1,247 @@
+@baseUrl = http://localhost:4000
+@organizationId = replace-with-organization-uuid
+@membershipId = replace-with-membership-uuid
+@invitationId = replace-with-invitation-uuid
+@planId = replace-with-billing-plan-uuid
+@platformAccountId = replace-with-platform-account-uuid
+
+### Health
+GET {{baseUrl}}/health/live
+
+### Ready
+GET {{baseUrl}}/health/ready
+
+### API version
+GET {{baseUrl}}/v1
+
+### Signup
+# Cookies are returned as Set-Cookie. Browser clients must use credentials: include.
+# Password: minimum 5 characters, one capital, one number, one special character.
+POST {{baseUrl}}/v1/auth/signup
+Content-Type: application/json
+
+{
+  "email": "owner@example.com",
+  "password": "Strong1!",
+  "displayName": "Owner",
+  "organizationName": "My Organization"
+}
+
+### Login
+# Success only sets HttpOnly access_token and refresh_token cookies.
+POST {{baseUrl}}/v1/auth/login
+Content-Type: application/json
+
+{
+  "email": "owner@example.com",
+  "password": "Strong1!"
+}
+
+### Refresh
+# Uses the HttpOnly refresh_token cookie.
+POST {{baseUrl}}/v1/auth/refresh
+
+### Logout
+POST {{baseUrl}}/v1/auth/logout
+
+### Current user
+# Access via HttpOnly access_token cookie or Bearer Authorization header.
+GET {{baseUrl}}/v1/auth/me
+x-organization-id: {{organizationId}}
+
+### Update profile
+PATCH {{baseUrl}}/v1/auth/profile
+Content-Type: application/json
+
+{
+  "displayName": "Updated Owner"
+}
+
+### Change password
+POST {{baseUrl}}/v1/auth/password/change
+Content-Type: application/json
+
+{
+  "currentPassword": "Strong1!",
+  "newPassword": "NewStrong2!"
+}
+
+### Resend verification email
+POST {{baseUrl}}/v1/auth/email/resend
+Content-Type: application/json
+
+{
+  "email": "owner@example.com"
+}
+
+### Verify email
+POST {{baseUrl}}/v1/auth/email/verify
+Content-Type: application/json
+
+{
+  "email": "owner@example.com",
+  "code": "123456"
+}
+
+### Request password reset
+POST {{baseUrl}}/v1/auth/password/forgot
+Content-Type: application/json
+
+{
+  "email": "owner@example.com"
+}
+
+### Reset password
+POST {{baseUrl}}/v1/auth/password/reset
+Content-Type: application/json
+
+{
+  "email": "owner@example.com",
+  "code": "123456",
+  "newPassword": "NewStrong2!"
+}
+
+### Google OAuth start
+GET {{baseUrl}}/v1/auth/oauth/google/start
+
+### Google OAuth callback
+GET {{baseUrl}}/v1/auth/oauth/google/callback?code=provider-code&state=matching-state
+
+### Facebook OAuth start
+GET {{baseUrl}}/v1/auth/oauth/facebook/start
+
+### Facebook OAuth callback
+GET {{baseUrl}}/v1/auth/oauth/facebook/callback?code=provider-code&state=matching-state
+
+### TikTok OAuth start
+GET {{baseUrl}}/v1/auth/oauth/tiktok/start
+
+### TikTok OAuth callback
+GET {{baseUrl}}/v1/auth/oauth/tiktok/callback?code=provider-code&state=matching-state
+
+### List organizations
+GET {{baseUrl}}/v1/organizations
+
+### Create organization
+POST {{baseUrl}}/v1/organizations
+Content-Type: application/json
+
+{
+  "name": "Second Organization",
+  "timezone": "UTC"
+}
+
+### Get current organization
+GET {{baseUrl}}/v1/organizations/current
+x-organization-id: {{organizationId}}
+
+### Update current organization
+PATCH {{baseUrl}}/v1/organizations/current
+x-organization-id: {{organizationId}}
+Content-Type: application/json
+
+{
+  "name": "Updated Organization",
+  "timezone": "Africa/Lagos"
+}
+
+### List organization members
+GET {{baseUrl}}/v1/organizations/current/members
+x-organization-id: {{organizationId}}
+
+### Replace member access
+PUT {{baseUrl}}/v1/organizations/current/members/{{membershipId}}/access
+x-organization-id: {{organizationId}}
+Content-Type: application/json
+
+{
+  "permissions": [
+    { "permission": "CREATE_CONTENT", "category": "SOCIAL" }
+  ],
+  "categoryRoles": [
+    { "role": "REVIEWER", "category": "SOCIAL" }
+  ]
+}
+
+### List destination assignments
+GET {{baseUrl}}/v1/organizations/current/members/{{membershipId}}/destinations
+x-organization-id: {{organizationId}}
+
+### Replace destination assignments
+PUT {{baseUrl}}/v1/organizations/current/members/{{membershipId}}/destinations
+x-organization-id: {{organizationId}}
+Content-Type: application/json
+
+{
+  "platformAccountIds": ["{{platformAccountId}}"]
+}
+
+### Revoke membership
+POST {{baseUrl}}/v1/organizations/current/members/{{membershipId}}/revoke
+x-organization-id: {{organizationId}}
+
+### Transfer ownership
+POST {{baseUrl}}/v1/organizations/current/ownership/transfer/{{membershipId}}
+x-organization-id: {{organizationId}}
+
+### Register platform account
+POST {{baseUrl}}/v1/organizations/current/platform-accounts
+x-organization-id: {{organizationId}}
+Content-Type: application/json
+
+{
+  "platform": "INSTAGRAM",
+  "externalAccountId": "ig-account-123",
+  "displayName": "Main Instagram"
+}
+
+### List platform accounts
+GET {{baseUrl}}/v1/organizations/current/platform-accounts
+x-organization-id: {{organizationId}}
+
+### Create invitation
+POST {{baseUrl}}/v1/organizations/current/invitations
+x-organization-id: {{organizationId}}
+Content-Type: application/json
+
+{
+  "email": "member@example.com",
+  "role": "MEMBER"
+}
+
+### List invitations
+GET {{baseUrl}}/v1/organizations/current/invitations
+x-organization-id: {{organizationId}}
+
+### Cancel invitation
+DELETE {{baseUrl}}/v1/organizations/current/invitations/{{invitationId}}
+x-organization-id: {{organizationId}}
+
+### Accept invitation
+POST {{baseUrl}}/v1/organizations/invitations/accept
+Content-Type: application/json
+
+{
+  "token": "replace-with-invitation-token"
+}
+
+### List billing plans
+GET {{baseUrl}}/v1/billing/plans
+
+### Get subscription
+GET {{baseUrl}}/v1/billing/subscription
+x-organization-id: {{organizationId}}
+
+### Initialize checkout
+POST {{baseUrl}}/v1/billing/checkout/initialize
+x-organization-id: {{organizationId}}
+Content-Type: application/json
+
+{
+  "planId": "{{planId}}",
+  "currency": "USD",
+  "billingEmail": "billing@example.com"
+}
+
+### Paystack browser callback
+GET {{baseUrl}}/v1/billing/checkout/callback?reference=replace-with-reference

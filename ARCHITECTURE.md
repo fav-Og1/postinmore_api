@@ -2,7 +2,7 @@
 
 ## Product
 
-Digital Saturation is a multi-tenant SaaS for preparing, reviewing, scheduling, publishing, and tracking content across social networks, community/messaging channels, and publishing platforms. Organizations own content, destinations, memberships, integrations, usage, jobs, audit records, and a subscription. Members work under organization-scoped roles and destination assignments. Paid subscriptions are billed through Paystack; the backend remains the authority for access and entitlements.
+Postinmore is a multi-tenant SaaS for preparing, reviewing, scheduling, publishing, and tracking content across social networks, community/messaging channels, and publishing platforms. Organizations own content, destinations, memberships, integrations, usage, jobs, audit records, and a subscription. Members work under organization-scoped roles and destination assignments. Paid subscriptions are billed through Paystack; the backend remains the authority for access and entitlements.
 
 ## Architecture at a glance
 

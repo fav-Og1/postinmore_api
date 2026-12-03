@@ -6,6 +6,7 @@ import { AppError } from "../../Utils/errors.js";
 import { sendOneTimeCode } from "./email.service.js";
 import { hashPassword, verifyPassword } from "./password.service.js";
 import { createSession, rotateRefreshToken, type AuthTokens } from "./token.service.js";
+import { assertInvitationAllowsSignup, hashInvitationToken } from "../organizations/invitation-token.js";
 
 type ChallengeKind = "EMAIL_VERIFICATION" | "PASSWORD_RESET";
 
@@ -52,14 +53,16 @@ async function createChallenge(userId: string, kind: ChallengeKind): Promise<{ i
 }
 
 async function deliverChallenge(
-  user: { id: string; email: string; displayName: string },
+  user: { id: string; email: string | null; displayName: string },
   kind: ChallengeKind,
+  recipientEmail = user.email,
 ): Promise<boolean> {
+  if (!recipientEmail) throw new AppError(400, "EMAIL_REQUIRED", "Add an email address before requesting verification");
   const challenge = await createChallenge(user.id, kind);
   if (!challenge) return false;
   try {
     await sendOneTimeCode({
-      to: user.email,
+      to: recipientEmail,
       displayName: user.displayName,
       purpose: kind === "EMAIL_VERIFICATION" ? "Verify your email" : "Reset your password",
       code: challenge.code,
@@ -130,7 +133,7 @@ async function consumeChallenge(input: {
   }
 }
 
-function publicUser(user: { id: string; email: string; displayName: string; emailVerifiedAt: Date | null }) {
+function publicUser(user: { id: string; email: string | null; displayName: string; emailVerifiedAt: Date | null }) {
   return {
     id: user.id,
     email: user.email,
@@ -148,13 +151,68 @@ export async function signUp(input: {
   password: string;
   displayName: string;
   organizationName?: string | undefined;
-}): Promise<{ result: ReturnType<typeof authResponse>; verificationEmailSent: boolean }> {
+  invitationToken?: string | undefined;
+}, correlationId?: string): Promise<{ result: ReturnType<typeof authResponse>; verificationEmailSent: boolean }> {
   const email = input.email.trim().toLowerCase();
   const passwordHash = await hashPassword(input.password);
   const userId = randomUUID();
   const organizationId = randomUUID();
+  const invitationToken = input.invitationToken;
 
   try {
+    if (invitationToken) {
+      const { user, tokens } = await prisma.$transaction(async (tx) => {
+        const now = new Date();
+        const invitation = await tx.organizationInvitation.findUnique({
+          where: { tokenHash: hashInvitationToken(invitationToken) },
+        });
+        if (!invitation) {
+          throw new AppError(404, "INVITATION_NOT_FOUND", "Invitation not found");
+        }
+        assertInvitationAllowsSignup(invitation, email, now);
+
+        const user = await tx.user.create({
+          data: {
+            id: userId,
+            email,
+            passwordHash,
+            displayName: input.displayName.trim(),
+            emailVerifiedAt: now,
+          },
+          select: { id: true, email: true, displayName: true, emailVerifiedAt: true },
+        });
+        await tx.membership.create({
+          data: {
+            organizationId: invitation.organizationId,
+            userId: user.id,
+            role: invitation.role,
+            status: "ACTIVE",
+          },
+        });
+        const accepted = await tx.organizationInvitation.updateMany({
+          where: { id: invitation.id, status: "PENDING", expiresAt: { gt: now } },
+          data: { status: "ACCEPTED", acceptedUserId: user.id, acceptedAt: now },
+        });
+        if (accepted.count !== 1) {
+          throw new AppError(409, "INVITATION_NOT_PENDING", "This invitation is no longer pending");
+        }
+        await tx.auditLog.create({
+          data: {
+            organizationId: invitation.organizationId,
+            actorUserId: user.id,
+            action: "invitation.accepted",
+            resourceType: "organization_invitation",
+            resourceId: invitation.id,
+            metadata: { role: invitation.role, acceptedDuringSignup: true },
+            ...(correlationId ? { correlationId } : {}),
+          },
+        });
+        const tokens = await createSession(user.id, tx);
+        return { user, tokens };
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      return { result: authResponse(user, tokens), verificationEmailSent: false };
+    }
+
     const user = await prisma.user.create({
       data: {
         id: userId,
@@ -175,8 +233,13 @@ export async function signUp(input: {
     let verificationEmailSent = false;
     try {
       verificationEmailSent = await deliverChallenge(user, "EMAIL_VERIFICATION");
-    } catch {
+    } catch (error) {
       // Keep account creation available; the user can retry delivery using the resend endpoint.
+      console.error({
+        event: "email_verification_delivery_failed",
+        userId: user.id,
+        errorCode: error instanceof AppError ? error.code : "UNKNOWN",
+      });
       verificationEmailSent = false;
     }
     return { result: authResponse(user, tokens), verificationEmailSent };
@@ -207,8 +270,55 @@ export async function resendEmailVerification(emailInput: string): Promise<void>
     where: { email: emailInput.trim().toLowerCase() },
     select: { id: true, email: true, displayName: true, emailVerifiedAt: true },
   });
-  if (!user || user.emailVerifiedAt) return;
+  if (!user || !user.email || user.emailVerifiedAt) return;
   await deliverChallenge(user, "EMAIL_VERIFICATION");
+}
+
+export async function setAccountEmail(userId: string, emailInput: string): Promise<{
+  email: string;
+  verificationEmailSent: boolean;
+}> {
+  const email = emailInput.trim().toLowerCase();
+  let user: { id: string; email: string | null; displayName: string };
+
+  try {
+    user = await prisma.$transaction(async (tx) => {
+      const current = await tx.user.findUnique({
+        where: { id: userId },
+        select: { id: true, emailVerifiedAt: true },
+      });
+      if (!current) throw new AppError(404, "USER_NOT_FOUND", "Authenticated user not found");
+      if (current.emailVerifiedAt) {
+        throw new AppError(409, "EMAIL_ALREADY_VERIFIED", "A verified email address is already associated with this account");
+      }
+
+      const updated = await tx.user.updateMany({
+        where: { id: userId, emailVerifiedAt: null },
+        data: { email, emailVerifiedAt: null },
+      });
+      if (updated.count !== 1) {
+        throw new AppError(409, "EMAIL_ALREADY_VERIFIED", "A verified email address is already associated with this account");
+      }
+      await tx.oneTimeChallenge.updateMany({
+        where: { userId, type: "EMAIL_VERIFICATION", consumedAt: null },
+        data: { consumedAt: new Date() },
+      });
+      const updatedUser = await tx.user.findUnique({
+        where: { id: userId },
+        select: { id: true, email: true, displayName: true },
+      });
+      if (!updatedUser) throw new AppError(404, "USER_NOT_FOUND", "Authenticated user not found");
+      return updatedUser;
+    });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      throw new AppError(409, "EMAIL_ALREADY_REGISTERED", "An account with this email already exists");
+    }
+    throw error;
+  }
+
+  const verificationEmailSent = await deliverChallenge(user, "EMAIL_VERIFICATION");
+  return { email, verificationEmailSent };
 }
 
 export async function verifyEmail(emailInput: string, code: string): Promise<void> {
@@ -222,7 +332,7 @@ export async function requestPasswordReset(emailInput: string): Promise<void> {
     where: { email: emailInput.trim().toLowerCase() },
     select: { id: true, email: true, displayName: true },
   });
-  if (!user) return;
+  if (!user?.email) return;
   await deliverChallenge(user, "PASSWORD_RESET");
 }
 

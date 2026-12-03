@@ -99,6 +99,34 @@ enum PlatformAccountStatus {
   DISCONNECTED
 }
 
+enum PlatformConnectionMode {
+  MANUAL_TOKEN
+  OAUTH
+}
+
+enum ContentStatus {
+  DRAFT
+  AWAITING_REVIEW
+  APPROVED
+  SCHEDULED
+  PUBLISHING
+  PARTIALLY_PUBLISHED
+  PUBLISHED
+  FAILED
+  CANCELLED
+}
+
+enum PublishingJobStatus {
+  PENDING
+  SCHEDULED
+  PROCESSING
+  PUBLISHED
+  FAILED
+  CANCELLED
+  REQUIRES_MANUAL_ACTION
+  AWAITING_CONFIRMATION
+}
+
 enum SubscriptionTier {
   FREE
   TEAM_2_20
@@ -137,6 +165,37 @@ enum PaymentTransactionStatus {
   FAILED
   ABANDONED
   UNKNOWN
+  REVERSED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum BillingInvoiceStatus {
+  PENDING
+  PAID
+  FAILED
+  VOID
+}
+
+enum PaymentWebhookStatus {
+  RECEIVED
+  PROCESSING
+  PROCESSED
+  FAILED
+}
+
+enum SubscriptionChangeType {
+  UPGRADE
+  DOWNGRADE
+}
+
+enum SubscriptionChangeStatus {
+  PENDING
+  AWAITING_PAYMENT
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
 }
 
 enum UsageReservationStatus {
@@ -154,7 +213,7 @@ enum AuthProvider {
 
 model User {
   id                 String       @id @default(uuid()) @db.Uuid
-  email              String       @unique @db.VarChar(320)
+  email              String?      @unique @db.VarChar(320)
   passwordHash       String       @db.VarChar(255)
   displayName        String       @db.VarChar(120)
   emailVerifiedAt    DateTime?    @db.Timestamptz(3)
@@ -172,6 +231,8 @@ model User {
   acceptedInvitations OrganizationInvitation[] @relation("InvitationAccepter")
   initiatedPayments PaymentTransaction[] @relation("PaymentInitiator")
   oauthIdentities OAuthIdentity[]
+  createdContent Content[]
+  createdContentVersions ContentVersion[]
 
   @@index([createdAt])
 }
@@ -194,8 +255,14 @@ model Organization {
   billingCustomer BillingCustomer?
   subscriptions OrganizationSubscription[]
   paymentTransactions PaymentTransaction[]
+  billingInvoices BillingInvoice[]
+  subscriptionChanges SubscriptionChange[]
   usageReservations UsageReservation[]
   usageRecords UsageRecord[]
+  content Content[]
+  contentVersions ContentVersion[]
+  contentDestinations ContentDestination[]
+  publishingJobs PublishingJob[]
 
   @@index([ownerUserId])
   @@index([createdAt])
@@ -212,6 +279,14 @@ model PlatformAccount {
   updatedAt      DateTime              @updatedAt @db.Timestamptz(3)
   organization   Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   assignments    DestinationAssignment[]
+  connectionMode PlatformConnectionMode?
+  encryptedAccessToken String?          @db.Text
+  encryptedRefreshToken String?         @db.Text
+  tokenExpiresAt DateTime?              @db.Timestamptz(3)
+  grantedScopes String[]                 @default([])
+  tokenUpdatedAt DateTime?               @db.Timestamptz(3)
+  contentDestinations ContentDestination[]
+  publishingJobs PublishingJob[]
 
   @@unique([organizationId, id])
   @@unique([organizationId, platform, externalAccountId])
@@ -360,13 +435,105 @@ model AuditLog {
   @@index([resourceType, resourceId])
 }
 
+model Content {
+  id               String        @id @default(uuid()) @db.Uuid
+  organizationId   String        @db.Uuid
+  createdById      String        @db.Uuid
+  title            String?       @db.VarChar(240)
+  body             String        @db.Text
+  structuredBody   Json
+  status           ContentStatus @default(DRAFT)
+  currentVersion   Int           @default(1)
+  scheduledAt      DateTime?     @db.Timestamptz(3)
+  timezone         String        @default("UTC") @db.VarChar(64)
+  publishedAt      DateTime?     @db.Timestamptz(3)
+  createdAt        DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime      @updatedAt @db.Timestamptz(3)
+  organization     Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy        User          @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  versions         ContentVersion[]
+  destinations    ContentDestination[]
+  publishingJobs  PublishingJob[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, status, scheduledAt])
+  @@index([organizationId, updatedAt])
+}
+
+model ContentVersion {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  contentId      String       @db.Uuid
+  version        Int
+  title          String?      @db.VarChar(240)
+  body           String       @db.Text
+  structuredBody Json
+  createdById    String       @db.Uuid
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  content        Content      @relation(fields: [organizationId, contentId], references: [organizationId, id], onDelete: Cascade)
+  createdBy      User         @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  publishingJobs PublishingJob[]
+
+  @@unique([contentId, version])
+  @@unique([organizationId, id])
+  @@index([organizationId, contentId, createdAt])
+}
+
+model ContentDestination {
+  id                String          @id @default(uuid()) @db.Uuid
+  organizationId    String          @db.Uuid
+  contentId         String          @db.Uuid
+  platformAccountId String          @db.Uuid
+  variantBody       String?         @db.Text
+  createdAt         DateTime        @default(now()) @db.Timestamptz(3)
+  organization      Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  content           Content         @relation(fields: [organizationId, contentId], references: [organizationId, id], onDelete: Cascade)
+  platformAccount   PlatformAccount @relation(fields: [organizationId, platformAccountId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([contentId, platformAccountId])
+  @@index([organizationId, contentId])
+}
+
+model PublishingJob {
+  id                String             @id @default(uuid()) @db.Uuid
+  organizationId    String             @db.Uuid
+  contentId         String             @db.Uuid
+  contentVersionId  String             @db.Uuid
+  platformAccountId String             @db.Uuid
+  status            PublishingJobStatus @default(PENDING)
+  scheduledAt       DateTime?          @db.Timestamptz(3)
+  startedAt         DateTime?          @db.Timestamptz(3)
+  completedAt       DateTime?          @db.Timestamptz(3)
+  publishedAt       DateTime?          @db.Timestamptz(3)
+  externalPostId    String?            @db.VarChar(512)
+  externalPostUrl   String?            @db.VarChar(2048)
+  idempotencyKey    String             @db.VarChar(255)
+  attemptCount      Int                @default(0)
+  errorCode         String?            @db.VarChar(128)
+  errorMessage      String?            @db.Text
+  createdAt         DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime           @updatedAt @db.Timestamptz(3)
+  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  content           Content            @relation(fields: [organizationId, contentId], references: [organizationId, id], onDelete: Cascade)
+  contentVersion    ContentVersion     @relation(fields: [organizationId, contentVersionId], references: [organizationId, id], onDelete: Restrict)
+  platformAccount   PlatformAccount   @relation(fields: [organizationId, platformAccountId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, status, scheduledAt])
+  @@index([organizationId, contentId, createdAt])
+}
+
 model BillingPlan {
   id               String          @id @default(uuid()) @db.Uuid
   tier             SubscriptionTier
   interval         BillingInterval
   currency         BillingCurrency
   amountMinor      Int
-  paystackPlanCode String          @db.VarChar(255)
+  sourceNgnAmountMinor Int?
+  discountBasisPoints  Int          @default(0)
+  fxRateNgnPerUsd      Int?
+  paystackPlanCode String?         @unique @db.VarChar(255)
   name             String          @db.VarChar(160)
   entitlements     Json
   version          Int             @default(1)
@@ -374,8 +541,10 @@ model BillingPlan {
   active           Boolean         @default(true)
   createdAt        DateTime        @default(now()) @db.Timestamptz(3)
   updatedAt        DateTime        @updatedAt @db.Timestamptz(3)
-  subscriptions    OrganizationSubscription[]
+  subscriptions    OrganizationSubscription[] @relation("CurrentSubscriptionPlan")
+  pendingSubscriptions OrganizationSubscription[] @relation("PendingSubscriptionPlan")
   paymentTransactions PaymentTransaction[]
+  subscriptionChanges SubscriptionChange[]
 
   @@unique([tier, interval, currency, version, effectiveAt])
   @@index([active, tier, interval, currency])
@@ -385,26 +554,38 @@ model OrganizationSubscription {
   id                    String                  @id @default(uuid()) @db.Uuid
   organizationId        String                  @unique @db.Uuid
   planId                String?                 @db.Uuid
+  pendingPlanId         String?                 @db.Uuid
   tier                  SubscriptionTier        @default(FREE)
   status                LocalSubscriptionStatus @default(FREE)
   interval              BillingInterval?
-  currency              BillingCurrency         @default(USD)
+  currency              BillingCurrency         @default(NGN)
+  amountMinor           Int?
+  billingCustomerId     String?                 @db.Uuid
+  paymentAuthorizationId String?                @db.Uuid
   providerCustomerCode  String?                 @db.VarChar(255)
   providerSubscriptionCode String?              @db.VarChar(255)
+  providerSubscriptionTokenEncrypted String?    @db.Text
   providerPlanCode      String?                 @db.VarChar(255)
   providerStatus        String?                 @db.VarChar(64)
   currentPeriodStart    DateTime?               @db.Timestamptz(3)
   currentPeriodEnd      DateTime?               @db.Timestamptz(3)
   nextPaymentAt         DateTime?               @db.Timestamptz(3)
+  pendingPlanEffectiveAt DateTime?              @db.Timestamptz(3)
   graceEndsAt           DateTime?               @db.Timestamptz(3)
   renews                Boolean                 @default(true)
   cancelledAt           DateTime?               @db.Timestamptz(3)
+  cancelAtPeriodEnd     Boolean                 @default(false)
   lastSyncedAt          DateTime?               @db.Timestamptz(3)
   createdAt             DateTime                @default(now()) @db.Timestamptz(3)
   updatedAt             DateTime                @updatedAt @db.Timestamptz(3)
   organization          Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  plan                  BillingPlan?            @relation(fields: [planId], references: [id], onDelete: Restrict)
+  plan                  BillingPlan?            @relation("CurrentSubscriptionPlan", fields: [planId], references: [id], onDelete: Restrict)
+  pendingPlan           BillingPlan?            @relation("PendingSubscriptionPlan", fields: [pendingPlanId], references: [id], onDelete: Restrict)
+  billingCustomer       BillingCustomer?        @relation(fields: [billingCustomerId], references: [id], onDelete: SetNull)
+  paymentAuthorization  PaymentAuthorization?   @relation(fields: [paymentAuthorizationId], references: [id], onDelete: SetNull)
   paymentTransactions   PaymentTransaction[]
+  billingInvoices       BillingInvoice[]
+  changes               SubscriptionChange[]
 
   @@index([status, tier])
   @@index([providerSubscriptionCode])
@@ -434,6 +615,9 @@ model BillingCustomer {
   createdAt            DateTime     @default(now()) @db.Timestamptz(3)
   updatedAt            DateTime     @updatedAt @db.Timestamptz(3)
   organization         Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  subscriptions        OrganizationSubscription[]
+  paymentTransactions  PaymentTransaction[]
+  authorizations       PaymentAuthorization[]
 
   @@index([billingEmail])
 }
@@ -442,27 +626,119 @@ model PaymentTransaction {
   id                    String                 @id @default(uuid()) @db.Uuid
   organizationId        String                 @db.Uuid
   subscriptionId        String?                @db.Uuid
+  billingCustomerId     String?                @db.Uuid
   planId                String                 @db.Uuid
   initiatedByUserId     String                 @db.Uuid
   internalReference     String                 @unique @db.VarChar(128)
+  provider              String                 @default("PAYSTACK") @db.VarChar(32)
+  providerReference     String?                @db.VarChar(128)
   providerTransactionId String?                @unique @db.VarChar(255)
   amountMinor           Int
   currency              BillingCurrency
   status                PaymentTransactionStatus @default(INITIALIZING)
+  channel               String?                @db.VarChar(64)
   authorizationUrl      String?                @db.VarChar(2048)
   accessCode            String?                @db.VarChar(255)
+  metadata              Json?
   providerResponse      Json?
   expiresAt             DateTime               @db.Timestamptz(3)
+  initializedAt         DateTime?              @db.Timestamptz(3)
   verifiedAt            DateTime?              @db.Timestamptz(3)
+  paidAt                DateTime?              @db.Timestamptz(3)
   createdAt             DateTime               @default(now()) @db.Timestamptz(3)
   updatedAt             DateTime               @updatedAt @db.Timestamptz(3)
   organization          Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   subscription          OrganizationSubscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  billingCustomer       BillingCustomer?      @relation(fields: [billingCustomerId], references: [id], onDelete: SetNull)
   plan                  BillingPlan            @relation(fields: [planId], references: [id], onDelete: Restrict)
   initiatedBy           User                   @relation("PaymentInitiator", fields: [initiatedByUserId], references: [id], onDelete: Restrict)
+  invoice               BillingInvoice?
+  subscriptionChange    SubscriptionChange?
 
   @@index([organizationId, status, createdAt])
   @@index([expiresAt, status])
+  @@index([providerReference])
+  @@unique([provider, providerReference])
+}
+
+model PaymentAuthorization {
+  id                         String         @id @default(uuid()) @db.Uuid
+  billingCustomerId          String         @db.Uuid
+  encryptedAuthorizationCode String         @db.Text
+  authorizationSignature     String?        @db.VarChar(255)
+  reusable                   Boolean        @default(false)
+  cardType                   String?        @db.VarChar(64)
+  last4                      String?        @db.Char(4)
+  expiryMonth                String?        @db.VarChar(2)
+  expiryYear                 String?        @db.VarChar(4)
+  bank                       String?        @db.VarChar(120)
+  countryCode                String?        @db.Char(2)
+  originalAuthorizationEmail String         @db.VarChar(320)
+  isActive                   Boolean        @default(true)
+  createdAt                  DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt                  DateTime       @updatedAt @db.Timestamptz(3)
+  billingCustomer            BillingCustomer @relation(fields: [billingCustomerId], references: [id], onDelete: Cascade)
+  subscriptions              OrganizationSubscription[]
+
+  @@index([billingCustomerId, isActive, reusable])
+  @@unique([billingCustomerId, authorizationSignature])
+}
+
+model BillingInvoice {
+  id                   String                  @id @default(uuid()) @db.Uuid
+  organizationId       String                  @db.Uuid
+  subscriptionId       String?                 @db.Uuid
+  paymentTransactionId String?                 @unique @db.Uuid
+  providerInvoiceCode  String?                 @unique @db.VarChar(255)
+  amountMinor          Int
+  currency             BillingCurrency
+  periodStart          DateTime?               @db.Timestamptz(3)
+  periodEnd            DateTime?               @db.Timestamptz(3)
+  status               BillingInvoiceStatus    @default(PENDING)
+  paidAt               DateTime?               @db.Timestamptz(3)
+  createdAt            DateTime                @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime                @updatedAt @db.Timestamptz(3)
+  organization         Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  subscription         OrganizationSubscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  paymentTransaction   PaymentTransaction?     @relation(fields: [paymentTransactionId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([subscriptionId, status])
+}
+
+model PaymentWebhookEvent {
+  id                  String               @id @default(uuid()) @db.Uuid
+  eventType           String               @db.VarChar(128)
+  deduplicationKey    String               @unique @db.VarChar(255)
+  providerReference   String?              @db.VarChar(128)
+  payload             Json
+  processingStatus    PaymentWebhookStatus @default(RECEIVED)
+  attempts            Int                  @default(0)
+  receivedAt          DateTime             @default(now()) @db.Timestamptz(3)
+  processedAt         DateTime?            @db.Timestamptz(3)
+  lastError           String?              @db.Text
+
+  @@index([processingStatus, receivedAt])
+  @@index([providerReference])
+}
+
+model SubscriptionChange {
+  id                   String                   @id @default(uuid()) @db.Uuid
+  organizationId       String                   @db.Uuid
+  subscriptionId       String?                  @db.Uuid
+  targetPlanId         String                   @db.Uuid
+  paymentTransactionId String?                  @unique @db.Uuid
+  changeType           SubscriptionChangeType
+  status               SubscriptionChangeStatus @default(PENDING)
+  effectiveAt          DateTime?                @db.Timestamptz(3)
+  createdAt            DateTime                 @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime                 @updatedAt @db.Timestamptz(3)
+  organization         Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  subscription         OrganizationSubscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  targetPlan           BillingPlan              @relation(fields: [targetPlanId], references: [id], onDelete: Restrict)
+  paymentTransaction   PaymentTransaction?      @relation(fields: [paymentTransactionId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status, effectiveAt])
 }
 
 model UsageReservation {

@@ -10,6 +10,7 @@ import {
   requestPasswordReset,
   resendEmailVerification,
   resetPassword,
+  setAccountEmail,
   signUp,
   updateProfile,
   verifyEmail,
@@ -26,10 +27,25 @@ const passwordSchema = z.string()
   .regex(/[^A-Za-z0-9]/, "Password must contain at least one special character");
 
 function cookieOptions(maxAge: number) {
+  const secureFromEnv = process.env.COOKIE_SECURE?.trim().toLowerCase();
+  const secure = secureFromEnv === "true"
+    ? true
+    : secureFromEnv === "false"
+      ? false
+      : process.env.NODE_ENV === "production";
+  const sameSite = process.env.COOKIE_SAME_SITE === "none"
+    ? "none" as const
+    : process.env.COOKIE_SAME_SITE === "strict"
+      ? "strict" as const
+      : process.env.NODE_ENV === "production"
+        ? "none" as const
+        : "lax" as const;
+  const domain = process.env.COOKIE_DOMAIN?.trim() || undefined;
   return {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax" as const,
+    secure,
+    sameSite,
+    ...(domain ? { domain } : {}),
     path: "/",
     maxAge,
   };
@@ -37,12 +53,17 @@ function cookieOptions(maxAge: number) {
 
 function setAuthCookies(reply: FastifyReply, tokens: { accessToken: string; refreshToken: string; expiresInSeconds: number }) {
   reply.setCookie("access_token", tokens.accessToken, cookieOptions(tokens.expiresInSeconds));
-  reply.setCookie("refresh_token", tokens.refreshToken, cookieOptions(30 * 24 * 60 * 60));
+  reply.clearCookie("refresh_token", { path: "/" });
+  reply.setCookie("refresh_token", tokens.refreshToken, {
+    ...cookieOptions(30 * 24 * 60 * 60),
+    path: "/v1/auth/refresh",
+  });
 }
 
 function clearAuthCookies(reply: FastifyReply) {
   reply.clearCookie("access_token", { path: "/" });
   reply.clearCookie("refresh_token", { path: "/" });
+  reply.clearCookie("refresh_token", { path: "/v1/auth/refresh" });
 }
 
 export async function signupController(request: FastifyRequest, reply: FastifyReply) {
@@ -51,16 +72,25 @@ export async function signupController(request: FastifyRequest, reply: FastifyRe
     password: passwordSchema,
     displayName: z.string().trim().min(1).max(120),
     organizationName: z.string().trim().min(1).max(160).optional(),
+    invitationToken: z.string().min(40).max(256).optional(),
   }).strict(), request.body);
-  const { result, verificationEmailSent } = await signUp(body);
+  const { result, verificationEmailSent } = await signUp(body, request.id);
   setAuthCookies(reply, result);
-  return reply.code(201).send({ verificationEmailSent });
+  return reply.code(201).send({
+    authenticated: true,
+    emailVerified: result.user.emailVerified,
+    verificationEmailSent,
+  });
 }
 
 export async function loginController(request: FastifyRequest, reply: FastifyReply) {
   const body = parseBody(z.object({ email: emailSchema, password: z.string().min(1).max(128) }).strict(), request.body);
   const result = await logIn(body.email, body.password);
   setAuthCookies(reply, result);
+  request.log.info({
+    event: "login_succeeded",
+    cookieNames: ["access_token", "refresh_token"],
+  }, "Login succeeded and authentication cookies were attached");
   return reply.send({ authenticated: true });
 }
 
@@ -94,6 +124,13 @@ export async function verifyEmailController(request: FastifyRequest, reply: Fast
   const body = parseBody(z.object({ email: emailSchema, code: z.string().regex(/^\d{6}$/) }).strict(), request.body);
   await verifyEmail(body.email, body.code);
   return reply.send({ emailVerified: true });
+}
+
+export async function setAccountEmailController(request: FastifyRequest, reply: FastifyReply) {
+  const body = parseBody(z.object({ email: emailSchema }).strict(), request.body);
+  const identity = await requireIdentity(request);
+  const result = await setAccountEmail(identity.userId, body.email);
+  return reply.code(202).send(result);
 }
 
 export async function forgotPasswordController(request: FastifyRequest, reply: FastifyReply) {

@@ -8,6 +8,7 @@ import {
   refreshController,
   resendVerificationController,
   resetPasswordController,
+  setAccountEmailController,
   signupController,
   updateProfileController,
   verifyEmailController,
@@ -35,12 +36,13 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     config: { rateLimit: { max: 5, timeWindow: 60_000 } },
     schema: {
       tags: authTag,
-      summary: "Create a user, personal organization, and owner membership",
+      summary: "Create a user or accept an organization invitation during signup",
       body: bodyObject({
         email: commonEmail,
         password,
         displayName: { type: "string", minLength: 1, maxLength: 120 },
         organizationName: { type: "string", minLength: 1, maxLength: 160 },
+        invitationToken: { type: "string", minLength: 40, maxLength: 256 },
       }, ["email", "password", "displayName"]),
     },
   }, signupController);
@@ -72,6 +74,15 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
       body: bodyObject({ email: commonEmail, code }, ["email", "code"]),
     },
   }, verifyEmailController);
+
+  app.put("/me/email", {
+    config: { rateLimit: { max: 5, timeWindow: 15 * 60_000 } },
+    schema: {
+      tags: authTag,
+      summary: "Add or replace an unverified account email and send a verification code",
+      body: bodyObject({ email: commonEmail }, ["email"]),
+    },
+  }, setAccountEmailController);
 
   app.post("/email/resend", {
     config: { rateLimit: { max: 3, timeWindow: 15 * 60_000 } },

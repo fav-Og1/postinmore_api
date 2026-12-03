@@ -8,8 +8,10 @@ import {
   updateMemberAccessController,
   createInvitationController,
   listInvitationsController,
+  listPendingInvitationsController,
   cancelInvitationController,
   acceptInvitationController,
+  acceptInvitationByIdController,
   createPlatformAccountController,
   listPlatformAccountsController,
   replaceDestinationAssignmentsController,
@@ -17,6 +19,7 @@ import {
   revokeMembershipController,
   transferOwnershipController,
 } from "../Controllers/organization.controller.js";
+import { saveManualMetaTokenController } from "../Controllers/platform-account.controller.js";
 
 const organizationHeader = {
   type: "object",
@@ -128,6 +131,13 @@ export const organizationRoutes: FastifyPluginAsync = async (app) => {
     },
   }, cancelInvitationController);
 
+  app.get("/invitations/pending", {
+    schema: {
+      tags: ["organizations"],
+      summary: "List pending organization invitations for the authenticated user",
+    },
+  }, listPendingInvitationsController);
+
   app.post("/invitations/accept", {
     schema: {
       tags: ["organizations"],
@@ -140,6 +150,14 @@ export const organizationRoutes: FastifyPluginAsync = async (app) => {
       },
     },
   }, acceptInvitationController);
+
+  app.post("/invitations/:invitationId/accept", {
+    schema: {
+      tags: ["organizations"],
+      summary: "Accept a pending organization invitation by invitation ID",
+      params: { type: "object", required: ["invitationId"], properties: { invitationId: { type: "string", format: "uuid" } } },
+    },
+  }, acceptInvitationByIdController);
 
   app.post("/current/platform-accounts", {
     schema: {
@@ -166,6 +184,24 @@ export const organizationRoutes: FastifyPluginAsync = async (app) => {
       headers: organizationHeader,
     },
   }, listPlatformAccountsController);
+
+  app.put("/current/platform-accounts/:accountId/manual-token", {
+    schema: {
+      tags: ["organizations"],
+      summary: "Store an encrypted user-provided Facebook or Instagram access token",
+      headers: organizationHeader,
+      params: { type: "object", required: ["accountId"], properties: { accountId: { type: "string", format: "uuid" } } },
+      body: {
+        type: "object",
+        additionalProperties: false,
+        required: ["accessToken"],
+        properties: {
+          accessToken: { type: "string", minLength: 10, maxLength: 8192 },
+          expiresAt: { type: "string", format: "date-time" },
+        },
+      },
+    },
+  }, saveManualMetaTokenController);
 
   app.put("/current/members/:membershipId/destinations", {
     schema: {

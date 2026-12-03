@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { SignJWT, jwtVerify } from "jose";
+import type { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../database/prisma.js";
 import { env } from "../../config/env.js";
 import { AppError } from "../../Utils/errors.js";
@@ -41,12 +42,15 @@ async function signAccessToken(userId: string, sessionId: string): Promise<strin
     .sign(accessKey);
 }
 
-export async function createSession(userId: string): Promise<AuthTokens> {
+export async function createSession(
+  userId: string,
+  sessionClient: Pick<Prisma.TransactionClient, "session"> = prisma,
+): Promise<AuthTokens> {
   const id = randomUUID();
   const refreshToken = `${id}.${randomBytes(32).toString("base64url")}`;
   const expiresAt = new Date(Date.now() + durationMs(env.JWT_REFRESH_TTL));
   const refreshTokenHash = refreshHash(refreshToken);
-  await prisma.session.create({ data: { id, userId, refreshTokenHash, expiresAt } });
+  await sessionClient.session.create({ data: { id, userId, refreshTokenHash, expiresAt } });
   return {
     accessToken: await signAccessToken(userId, id),
     refreshToken,

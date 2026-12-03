@@ -19,8 +19,8 @@ Each numbered file has a stable position in the implementation reading order. Re
 
 - `src/app.ts`, `src/server.ts`: HTTP application and process startup.
 - `src/config/`: validated runtime configuration; `.env.example` enumerates local and integration keys.
-- `src/modules/`: domain use cases organized by bounded domain (identity, basic organization administration, and initial RBAC implemented; content, approvals, integrations, publishing, billing, usage, and notifications follow).
-- `src/Controllers/`, `src/Routes/`, `src/Middlewares/`: HTTP boundary, versioned routing, and reusable request policies. Identity, organization, and member-access routes are implemented.
+- `src/modules/`: domain use cases organized by bounded domain (identity, billing, organization administration, a draft-content foundation, and manual Meta-token encryption are implemented; media, approvals, provider publishing, and notifications follow).
+- `src/Controllers/`, `src/Routes/`, `src/Middlewares/`: HTTP boundary, versioned routing, and reusable request policies. Identity, organization, member-access, draft content, and manual Meta-token routes are implemented.
 - `src/Services/`: cross-domain infrastructure services and typed provider clients.
 - `src/database/`, `prisma/`: database client, schema, migrations, and transaction helpers.
 - `src/types/`, `src/Utils/`: shared contracts and small utilities.
@@ -31,3 +31,5 @@ Each numbered file has a stable position in the implementation reading order. Re
 ## Numbering rule
 
 The `NN-` prefix is the documentation order. The title and source section references inside each document make the related work discoverable. New documents take the next unused number; update this index rather than renumbering existing files, so references remain stable.
+
+| 11 | [Content engine foundation](11-content-engine-foundation.md) | Master 6-18, 20-24 |

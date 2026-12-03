@@ -13,8 +13,10 @@ import {
   updateMemberAccess,
   createOrganizationInvitation,
   listOrganizationInvitations,
+  listPendingOrganizationInvitations,
   cancelOrganizationInvitation,
   acceptOrganizationInvitation,
+  acceptOrganizationInvitationById,
   createPlatformAccount,
   listPlatformAccounts,
   replaceDestinationAssignments,
@@ -99,6 +101,11 @@ export async function listInvitationsController(request: FastifyRequest, reply: 
   return reply.send({ invitations: await listOrganizationInvitations(identity.userId, organizationId) });
 }
 
+export async function listPendingInvitationsController(request: FastifyRequest, reply: FastifyReply) {
+  const identity = await requireIdentity(request);
+  return reply.send({ invitations: await listPendingOrganizationInvitations(identity.userId) });
+}
+
 export async function cancelInvitationController(request: FastifyRequest, reply: FastifyReply) {
   const params = parseBody(z.object({ invitationId: z.string().uuid() }), request.params);
   const identity = await requireIdentity(request);
@@ -117,6 +124,12 @@ export async function acceptInvitationController(request: FastifyRequest, reply:
   }).strict(), request.body);
   const identity = await requireIdentity(request);
   return reply.send(await acceptOrganizationInvitation(identity.userId, body.token, request.id));
+}
+
+export async function acceptInvitationByIdController(request: FastifyRequest, reply: FastifyReply) {
+  const params = parseBody(z.object({ invitationId: z.string().uuid() }), request.params);
+  const identity = await requireIdentity(request);
+  return reply.send(await acceptOrganizationInvitationById(identity.userId, params.invitationId, request.id));
 }
 
 export async function createPlatformAccountController(request: FastifyRequest, reply: FastifyReply) {

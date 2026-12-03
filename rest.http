@@ -3,6 +3,7 @@
 @membershipId = replace-with-membership-uuid
 @invitationId = replace-with-invitation-uuid
 @planId = replace-with-billing-plan-uuid
+@paymentReference = replace-with-payment-reference
 @platformAccountId = replace-with-platform-account-uuid
 
 ### Health
@@ -228,6 +229,10 @@ Content-Type: application/json
 ### List billing plans
 GET {{baseUrl}}/v1/billing/plans
 
+### Billing overview
+GET {{baseUrl}}/v1/billing/overview
+x-organization-id: {{organizationId}}
+
 ### Get subscription
 GET {{baseUrl}}/v1/billing/subscription
 x-organization-id: {{organizationId}}
@@ -239,9 +244,21 @@ Content-Type: application/json
 
 {
   "planId": "{{planId}}",
-  "currency": "USD",
+  "currency": "NGN",
   "billingEmail": "billing@example.com"
 }
 
 ### Paystack browser callback
 GET {{baseUrl}}/v1/billing/checkout/callback?reference=replace-with-reference
+
+### Verify checkout status
+GET {{baseUrl}}/v1/billing/checkout/{{paymentReference}}/status
+x-organization-id: {{organizationId}}
+
+### Billing history
+GET {{baseUrl}}/v1/billing/history?limit=50
+x-organization-id: {{organizationId}}
+
+### Cancel subscription renewal
+POST {{baseUrl}}/v1/billing/subscription/cancel
+x-organization-id: {{organizationId}}

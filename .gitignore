@@ -15,4 +15,5 @@ Thumbs.db
 .nvrmc
 .rest.http
 .node_modules
+.paystack-plan-codes.generated.json
 

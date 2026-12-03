@@ -4,6 +4,7 @@ import { prisma } from "../database/prisma.js";
 import { AppError } from "../Utils/errors.js";
 import { hashPassword } from "../modules/identity/password.service.js";
 import { createSession, type AuthTokens } from "../modules/identity/token.service.js";
+import { normalizeOAuthEmail } from "../modules/identity/oauth-email.js";
 
 export type OAuthProvider = "GOOGLE" | "FACEBOOK" | "TIKTOK";
 
@@ -68,9 +69,13 @@ async function googleProfile(code: string) {
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) throw new AppError(502, "OAUTH_PROVIDER_ERROR", "Google profile request failed");
-  const profile = await response.json() as { sub?: string; email?: string; name?: string };
+  const profile = await response.json() as { sub?: string; email?: string; email_verified?: boolean; name?: string };
   if (!profile.sub) throw new AppError(502, "OAUTH_PROVIDER_ERROR", "Google profile did not include a user ID");
-  return { providerUserId: profile.sub, email: profile.email?.trim().toLowerCase(), displayName: profile.name?.trim() || "Google User" };
+  return {
+    providerUserId: profile.sub,
+    ...normalizeOAuthEmail(profile.email, profile.email_verified === true),
+    displayName: profile.name?.trim() || "Google User",
+  };
 }
 
 async function facebookProfile(code: string) {
@@ -88,7 +93,11 @@ async function facebookProfile(code: string) {
   if (!response.ok) throw new AppError(502, "OAUTH_PROVIDER_ERROR", "Facebook profile request failed");
   const profile = await response.json() as { id?: string; email?: string; name?: string };
   if (!profile.id) throw new AppError(502, "OAUTH_PROVIDER_ERROR", "Facebook profile did not include a user ID");
-  return { providerUserId: profile.id, email: profile.email?.trim().toLowerCase(), displayName: profile.name?.trim() || "Facebook User" };
+  return {
+    providerUserId: profile.id,
+    ...normalizeOAuthEmail(profile.email, false),
+    displayName: profile.name?.trim() || "Facebook User",
+  };
 }
 
 async function tiktokProfile(code: string) {
@@ -112,7 +121,7 @@ async function tiktokProfile(code: string) {
   const payload = await response.json() as { data?: { user?: { display_name?: string } } };
   return {
     providerUserId: openId,
-    email: undefined,
+    ...normalizeOAuthEmail(undefined, false),
     displayName: payload.data?.user?.display_name?.trim() || "TikTok User",
   };
 }
@@ -128,10 +137,35 @@ export async function completeOAuthLogin(provider: OAuthProvider, code: string):
     where: { provider_providerUserId: { provider, providerUserId: profile.providerUserId } },
     include: { user: true },
   });
-  if (identity) return createSession(identity.userId);
+  if (identity) {
+    if (
+      profile.email
+      && profile.verified
+      && identity.user.email === profile.email
+      && !identity.user.emailVerifiedAt
+    ) {
+      await prisma.user.updateMany({
+        where: { id: identity.userId, email: profile.email, emailVerifiedAt: null },
+        data: { emailVerifiedAt: new Date() },
+      });
+    }
+    return createSession(identity.userId);
+  }
 
-  const email = profile.email || `${provider.toLowerCase()}_${profile.providerUserId.toLowerCase()}@oauth.digital-saturation.local`;
-  let user = await prisma.user.findUnique({ where: { email } });
+  let user = profile.email
+    ? await prisma.user.findUnique({ where: { email: profile.email } })
+    : null;
+  if (user && !profile.verified) {
+    throw new AppError(409, "OAUTH_EMAIL_LINK_REQUIRED", "Sign in to your existing account before connecting this provider");
+  }
+
+  if (user && profile.verified && !user.emailVerifiedAt) {
+    user = await prisma.user.update({
+      where: { id: user.id },
+      data: { emailVerifiedAt: new Date() },
+    });
+  }
+
   if (!user) {
     const passwordHash = await hashPassword(randomBytes(32).toString("base64url"));
     const userId = randomUUID();
@@ -139,10 +173,10 @@ export async function completeOAuthLogin(provider: OAuthProvider, code: string):
     user = await prisma.user.create({
       data: {
         id: userId,
-        email,
+        email: profile.email,
         passwordHash,
         displayName: profile.displayName,
-        emailVerifiedAt: profile.email ? new Date() : null,
+        emailVerifiedAt: profile.verified ? new Date() : null,
         ownedOrganizations: {
           create: {
             id: organizationId,

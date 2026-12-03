@@ -1,4 +1,5 @@
 import Fastify, { LogController, type FastifyInstance } from "fastify";
+import { randomUUID } from "node:crypto";
 import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
@@ -11,18 +12,32 @@ import { prisma } from "./database/prisma.js";
 import { redis } from "./database/redis.js";
 import { AppError } from "./Utils/errors.js";
 import { v1Routes } from "./Routes/v1.routes.js";
+import { registerPaystackWebhookRoute } from "./Routes/webhook.routes.js";
 import { allowedHttpOrigins } from "./config/http-origins.js";
 
 export async function createApp(): Promise<FastifyInstance> {
   const app = Fastify({
+    genReqId: () => randomUUID(),
     logger: {
       level: env.LOG_LEVEL,
+      serializers: {
+        req(request) {
+          const url = request.raw.url ?? "/";
+          return {
+            method: request.method,
+            url: url.split("?")[0] || "/",
+            host: request.host ?? "",
+          };
+        },
+      },
       redact: {
         paths: [
           "req.headers.authorization", "req.headers.cookie", "res.headers.set-cookie",
           "req.body.password", "req.body.newPassword", "req.body.currentPassword",
           "req.body.code", "req.body.refreshToken", "*.password", "*.passwordHash",
           "*.token", "*.secret", "*.accessToken", "*.refreshTokenHash", "*.authorizationCode",
+          "*.encryptedAuthorizationCode", "*.authorization", "*.providerResponse",
+          "*.cardNumber", "*.cvv", "*.pin", "*.rawBody", "req.headers.x-paystack-signature",
         ],
         censor: "[REDACTED]",
       },
@@ -31,11 +46,28 @@ export async function createApp(): Promise<FastifyInstance> {
     logController: new LogController({ requestIdLogLabel: "requestId" }),
   });
 
+  app.addContentTypeParser("application/json", { parseAs: "buffer" }, (request, rawBody, done) => {
+    if (request.routeOptions.config.captureRawBody) request.rawBody = Buffer.from(rawBody);
+    try {
+      done(null, JSON.parse(rawBody.toString("utf8")));
+    } catch (error) {
+      done(error instanceof Error ? error : new Error("Malformed JSON"));
+    }
+  });
+
   await app.register(helmet);
   await app.register(cookie, { secret: env.COOKIE_SECRET });
   await app.register(cors, {
     origin: [...allowedHttpOrigins],
     methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: [
+      "Authorization",
+      "Content-Type",
+      "X-Organization-ID",
+      "X-Request-ID",
+      "Ngrok-Skip-Browser-Warning",
+    ],
+    exposedHeaders: ["Set-Cookie"],
     credentials:true
   });
 
@@ -48,7 +80,7 @@ export async function createApp(): Promise<FastifyInstance> {
     openapi: {
       info: {
         title: "Postinmore API",
-        description: "Versioned API for the Digital Saturation publishing platform.",
+        description: "Versioned API for the Postinmore publishing platform.",
         version: "0.1.0",
       },
       servers: [{ url: env.API_BASE_URL }],
@@ -60,7 +92,12 @@ export async function createApp(): Promise<FastifyInstance> {
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof AppError) {
       return reply.code(error.statusCode).send({
-        error: { code: error.code, message: error.message, requestId: request.id },
+        error: {
+          code: error.code,
+          message: error.message,
+          requestId: request.id,
+          ...(error.details ? { details: error.details } : {}),
+        },
       });
     }
 
@@ -126,6 +163,7 @@ export async function createApp(): Promise<FastifyInstance> {
   });
 
   await app.register(v1Routes, { prefix: "/v1" });
+  registerPaystackWebhookRoute(app, "/api/v1/webhooks/paystack");
 
   app.addHook("onClose", async () => {
     await Promise.allSettled([

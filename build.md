@@ -335,6 +335,14 @@ Support:
 - Accept invitation
 - List pending invitations
 
+When an unauthenticated invitee signs up from an invitation link:
+
+- Allow signup to include the invitation token.
+- Validate the token against the stored invitation and confirm that the pending, unexpired invitation belongs to the submitted email address before creating a verified account or session.
+- On success, mark the email verified, create the organization membership, accept the invitation, and create the authenticated session atomically.
+- Do not create a separate personal organization for this invite-based signup.
+- If the token is missing, invalid, expired, already used or belongs to another email, do not auto-verify the email or accept the invitation. Signup without an invitation follows the normal email-verification flow.
+
 ## Revocation behaviour
 
 When a member is revoked:
@@ -825,21 +833,66 @@ Persist every attempt and its result.
 
 # 14. Content Calendar and Media Library
 
+## Workspace overview
+
+The organization workspace overview should provide a reliable summary of content and publishing activity for the active organization.
+
+### Summary cards
+
+Show:
+
+- Published content count for the selected period, with change against the previous equivalent period.
+- Scheduled content count and the next scheduled publication time.
+- Pending approval count, highlighting items that require the current user's action where permissions allow.
+- Publication success rate as a percentage, with change against the previous equivalent period.
+
+Use explicit labels and distinguish content-item counts from per-destination publishing-job counts. A multi-destination post is one content item but can have multiple independent destination jobs. Do not count a partially published item as fully published.
+
+### Publishing activity and workspace health
+
+- Show a publishing activity chart for the selected period, based on confirmed successful publications. Support daily, weekly and monthly buckets as appropriate to the range.
+- Provide day, week, month and year reporting periods. Compare a period only with its equivalent preceding period.
+- Define success rate as published destination jobs divided by completed destination jobs (published plus failed). Exclude scheduled, pending, processing, cancelled, awaiting-confirmation and manual-action jobs. Show the unavailable state rather than a misleading percentage when there is no denominator.
+- Show plan and usage information only when the organization has the relevant subscription and usage data, such as publishing allowance, team capacity and storage. Link to the appropriate plan or usage details.
+- Never fabricate missing metrics, trends or usage values.
+
+### Upcoming content
+
+- Show upcoming scheduled posts for today in the workspace's configured time zone, including local time, title, destinations and current status (for example, ready or awaiting approval).
+- Order entries by their next scheduled destination time. For a post with different destination schedules, show each applicable time clearly.
+- When there are no scheduled posts for today, show: "No scheduled posts available."
+- Provide a link to the calendar and allow an authorized user to open and edit an item.
+
+### Recent activity
+
+- Show a chronological, organization-scoped feed of relevant events, such as publication success or failure, approval decisions, destination connection issues and schedule changes.
+- Include the event, affected content or destination, actor where applicable, and a human-readable time; link to the relevant detail view when authorized.
+- Source activity from persisted audit or event records, not transient client-side state.
+
 ## Calendar
 
-Support:
+Provide organization-scoped calendar views with:
 
 - Month view.
 - Week view.
 - Day view.
-- Scheduled content.
-- Published content.
-- Failed content.
-- Pending approval.
-- Rescheduling.
-- Editing.
-- Cancellation.
-- Per-destination scheduling.
+- Items grouped or filterable by scheduled, published, failed, pending approval, processing and cancelled state.
+- Filters for destination, platform, state and content owner where the user's permissions allow.
+- Day, week, month and year reporting summaries for scheduled, published and failed destination jobs, with counts and rates. Keep year-to-date reporting distinct from the month/week/day calendar navigation views.
+- A clear empty state when the selected range has no matching content.
+- Opening an item to inspect its content, destination schedules, approval state, publication attempts and results.
+- Editing and rescheduling by authorized users, with validation against destination capabilities, approval rules and subscription entitlements.
+- Cancellation of eligible scheduled jobs, with the resulting state visible in the calendar.
+- Per-destination scheduling: each destination job can have its own scheduled time and status even when it belongs to the same content item.
+- Display times in the workspace time zone, allow the applicable schedule time zone to be selected where supported, and persist timestamps in UTC alongside the IANA time-zone identifier used to interpret the schedule.
+- Confirmation and audit history for schedule changes; changing one destination's schedule must not silently change other destination jobs.
+- Clear status labels so pending approval, scheduled, publishing, published, failed, awaiting confirmation and manual action are never conflated.
+
+Calendar counts and percentages must be derived from persisted content, approval and publishing-job state. For multi-destination content, identify whether a displayed value counts content items or destination jobs. A partially published item must remain distinguishable from a fully published item.
+
+## Implementation dependencies
+
+Define the calendar, dashboard metrics and scheduling data requirements during architecture and schema design. Build the content and destination model, approval lifecycle and shared date/time-zone helpers before relying on them in calendar endpoints or UI. Implement actual scheduling, rescheduling and publication outcomes as part of the durable publishing engine; build the live calendar and overview against those persisted states after that foundation is available. Do not implement scheduling with browser timers or placeholder statistics.
 
 ## Media library
 

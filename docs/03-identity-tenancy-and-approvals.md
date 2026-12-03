@@ -16,6 +16,10 @@ An account assignment is unique by organization + member + platform while active
 
 Email verification is required before restricted publish operations, but does not block login or read access to the user's organization, content, dashboard, integrations, and history. Passwords use strong adaptive hashing. OTP/reset credentials are stored hashed, short-lived, attempt-limited, rate-limited, and never logged. Refresh credentials rotate and can be revoked; session management and invalidation are explicit. Resend is the transactional email provider.
 
+OAuth accounts may be created without an email address. Google email is trusted as verified only when Google returns `email_verified: true`; Facebook-provided email remains unverified, and TikTok accounts may have no email. An authenticated user can add or replace an unverified email with `PUT /v1/auth/me/email`; the API sends a verification code, and the account remains unverified until that code is confirmed. An unverified provider email that conflicts with an existing account must not silently link the accounts.
+
+Use the `requireVerifiedEmail` middleware on operations that require verified ownership, including future content publishing and scheduling routes. It is intentionally not a global authentication rule so unverified users can still complete onboarding and access permitted read operations. Content publishing routes are not implemented yet.
+
 ## Invitations and revocation
 
 Invitation tokens are random, unique, single-use, and expiring. Invitation state is pending, accepted, expired, or revoked, and includes role/category/destination/reviewer assignments. Revocation immediately deactivates organization membership and access while preserving the personal account and organization data. In a transaction, pause affected jobs, reassign responsibility to the owner or authorized reviewer, audit transfers, and only resume after authorization, approval, subscription, and destination checks pass.

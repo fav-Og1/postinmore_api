@@ -20,7 +20,16 @@ export async function sendOneTimeCode(input: {
     subject: input.purpose,
     text: `Hello ${input.displayName},\n\nYour verification code is ${input.code}. It expires in ${input.expiresInMinutes} minutes. If you did not request this, you can ignore this message.`,
   });
-  if (error) throw new AppError(503, "EMAIL_DELIVERY_FAILED", "Email delivery failed. Please try again later");
+  if (error) {
+    console.error({
+      event: "otp_email_delivery_failed",
+      recipientDomain: input.to.split("@")[1] || null,
+      purpose: input.purpose,
+      providerErrorName: error.name,
+      providerErrorMessage: error.message,
+    });
+    throw new AppError(503, "EMAIL_DELIVERY_FAILED", "Email delivery failed. Please try again later");
+  }
 }
 
 export async function sendOrganizationInvitation(input: {

@@ -983,9 +983,10 @@ export async function evaluateEntitlements(userId: string, organizationId: strin
   if (!organization) throw new AppError(404, "ORGANIZATION_NOT_FOUND", "Organization not found");
   const subscription = await getOrganizationSubscription(userId, organizationId);
   const memberCount = await prisma.membership.count({ where: { organizationId, status: "ACTIVE" } });
+  const ownedOrganizationCount = await prisma.organization.count({ where: { ownerUserId: userId } });
   const paidActive = isPaidEntitlementActive(subscription.status, subscription.graceEndsAt, new Date(), subscription.currentPeriodEnd);
   const memberCapacity = paidActive ? memberCapacityFor(subscription.tier) : 1;
-  if (membership.role === "OWNER" && organization.ownerUserId === userId && memberCount === 1) {
+  if (membership.role === "OWNER" && organization.ownerUserId === userId && memberCount === 1 && (paidActive || ownedOrganizationCount === 1)) {
     return {
       tier: paidActive ? subscription.tier : "FREE",
       memberCapacity,

@@ -5,6 +5,12 @@ import { billingRoutes } from "./billing.routes.js";
 import { oauthRoutes } from "./oauth.routes.js";
 import { webhookRoutes } from "./webhook.routes.js";
 import { contentRoutes } from "./content.routes.js";
+import { mediaRoutes } from "./media.routes.js";
+import { platformConnectionsRoutes } from "./platform-connections.routes.js";
+import { publishingRoutes } from "./publishing.routes.js";
+import { dashboardRoutes } from "./dashboard.routes.js";
+import { notificationRoutes } from "./notification.routes.js";
+import { analyticsRoutes } from "./analytics.routes.js";
 
 export const v1Routes: FastifyPluginAsync = async (app) => {
   await app.register(authRoutes, { prefix: "/auth" });
@@ -13,6 +19,12 @@ export const v1Routes: FastifyPluginAsync = async (app) => {
   await app.register(webhookRoutes, { prefix: "/webhooks" });
   await app.register(oauthRoutes, { prefix: "/auth/oauth" });
   await app.register(contentRoutes, { prefix: "/content" });
+  await app.register(mediaRoutes, { prefix: "/media" });
+  await app.register(platformConnectionsRoutes, { prefix: "/platform-connections" });
+  await app.register(publishingRoutes, { prefix: "/content" });
+  await app.register(dashboardRoutes, { prefix: "/dashboard" });
+  await app.register(notificationRoutes, { prefix: "/notifications" });
+  await app.register(analyticsRoutes, { prefix: "/analytics" });
 
   app.get("/", async () => ({ service: "postinmore-api", version: "v1" }));
 };

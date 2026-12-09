@@ -4,10 +4,11 @@ import { prisma } from "../../database/prisma.js";
 import { AppError } from "../../Utils/errors.js";
 import { requireOrganizationMember, requireRole } from "../../Middlewares/organization-context.js";
 import { env } from "../../config/env.js";
-import { assertOrganizationMemberCapacity } from "../billing/billing.service.js";
+import { assertOrganizationMemberCapacity, isPaidEntitlementActive } from "../billing/billing.service.js";
 import { sendOrganizationInvitation } from "../identity/email.service.js";
 import { canTransferOwnership, canRevokeMembership, hasOneAccountPerPlatform } from "./access-policy.js";
 import { hashInvitationToken } from "./invitation-token.js";
+import { lockMemberPlatformSlot } from "../platforms/member-connection.service.js";
 
 function validateTimezone(timezone: string): void {
   try {
@@ -38,6 +39,15 @@ export async function createOrganization(
   validateTimezone(input.timezone);
   const organizationId = randomUUID();
   return prisma.$transaction(async (tx) => {
+    const owned = await tx.organization.findMany({ where: { ownerUserId: actorUserId }, select: { id: true } });
+    const subscriptions = owned.length ? await tx.organizationSubscription.findMany({ where: { organizationId: { in: owned.map(({ id }) => id) } }, select: { organizationId: true, status: true, graceEndsAt: true, currentPeriodEnd: true } }) : [];
+    const subscriptionsByOrganization = new Map(subscriptions.map((subscription) => [subscription.organizationId, subscription]));
+    if (owned.some(({ id }) => {
+      const subscription = subscriptionsByOrganization.get(id);
+      return !subscription || !isPaidEntitlementActive(subscription.status, subscription.graceEndsAt, new Date(), subscription.currentPeriodEnd);
+    })) {
+      throw new AppError(402, "PAID_SUBSCRIPTION_REQUIRED_FOR_ORGANIZATION", "Subscribe to your existing organization before creating another organization");
+    }
     const organization = await tx.organization.create({
       data: {
         id: organizationId,
@@ -48,6 +58,7 @@ export async function createOrganization(
       },
       select: { id: true, name: true, timezone: true, ownerUserId: true, createdAt: true },
     });
+    await tx.organizationSubscription.create({ data: { organizationId, tier: "FREE", status: "FREE", currency: env.BILLING_DEFAULT_CURRENCY } });
     await tx.auditLog.create({
       data: {
         organizationId,
@@ -60,7 +71,7 @@ export async function createOrganization(
       },
     });
     return { id: organization.id, name: organization.name, timezone: organization.timezone, createdAt: organization.createdAt };
-  });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
 
 export async function getOrganization(userId: string, organizationId: string) {
@@ -119,21 +130,28 @@ export async function updateOrganization(
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
 
-export async function listOrganizationMembers(userId: string, organizationId: string) {
+export async function listOrganizationMembers(userId: string, organizationId: string, cursor?: string, limit = 25) {
   await requireOrganizationMember(userId, organizationId);
-  return prisma.membership.findMany({
+  const where = { organizationId, status: "ACTIVE" as const };
+  const [rows, total] = await Promise.all([prisma.membership.findMany({
     where: { organizationId, status: "ACTIVE" },
-    orderBy: [{ role: "asc" }, { joinedAt: "asc" }],
+    ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
+    take: limit + 1,
+    orderBy: [{ role: "asc" }, { joinedAt: "asc" }, { id: "asc" }],
     select: {
       id: true,
       role: true,
       joinedAt: true,
       user: { select: { id: true, email: true, displayName: true, emailVerifiedAt: true } },
     },
-  }).then((memberships) => memberships.map(({ user, ...membership }) => {
+  }), prisma.membership.count({ where })]);
+  const hasMore = rows.length > limit;
+  const memberships = rows.slice(0, limit);
+  const members = memberships.map(({ user, ...membership }) => {
     const { emailVerifiedAt, ...safeUser } = user;
     return { ...membership, user: { ...safeUser, emailVerified: emailVerifiedAt !== null } };
-  }));
+  });
+  return { members, total, nextCursor: hasMore ? memberships.at(-1)?.id ?? null : null };
 }
 
 export async function updateMemberAccess(
@@ -529,6 +547,9 @@ export async function createPlatformAccount(
   },
   correlationId: string,
 ) {
+  if (input.platform === "FACEBOOK" || input.platform === "INSTAGRAM") {
+    throw new AppError(409, "OUTSTAND_CONNECTION_REQUIRED", "Connect Facebook and Instagram through the Outstand connection flow");
+  }
   return prisma.$transaction(async (tx) => {
     const actor = await tx.membership.findUnique({
       where: { organizationId_userId: { organizationId, userId: actorUserId } },
@@ -537,7 +558,13 @@ export async function createPlatformAccount(
     if (!actor || actor.status !== "ACTIVE") {
       throw new AppError(403, "ORGANIZATION_ACCESS_DENIED", "You do not have access to this organization");
     }
-    requireRole(actor, actorUserId, ["OWNER", "ADMIN"]);
+    const slot = await tx.memberPlatformConnection.findUnique({
+      where: { organizationId_userId_platform: { organizationId, userId: actorUserId, platform: input.platform } },
+    });
+    if (slot) {
+      const selected = await tx.platformAccount.findUnique({ where: { organizationId_id: { organizationId, id: slot.platformAccountId } }, select: { externalAccountId: true } });
+      if (selected?.externalAccountId !== input.externalAccountId) throw new AppError(409, "PLATFORM_ACCOUNT_LOCKED", "You already connected a different account for this platform in this organization");
+    }
 
     const existing = await tx.platformAccount.findUnique({
       where: {
@@ -547,15 +574,10 @@ export async function createPlatformAccount(
           externalAccountId: input.externalAccountId,
         },
       },
+      select: { id: true, platform: true, externalAccountId: true, displayName: true, status: true, createdAt: true },
     });
-    if (existing) {
-      if (existing.status === "DISCONNECTED") {
-        throw new AppError(409, "PLATFORM_ACCOUNT_DISCONNECTED", "Reconnect this platform account through integration setup");
-      }
-      throw new AppError(409, "PLATFORM_ACCOUNT_EXISTS", "This external account is already registered");
-    }
-
-    const account = await tx.platformAccount.create({
+    if (existing?.status === "DISCONNECTED") throw new AppError(409, "PLATFORM_ACCOUNT_DISCONNECTED", "Reconnect this platform account through its provider connection flow");
+    const account = existing ?? await tx.platformAccount.create({
       data: {
         organizationId,
         platform: input.platform,
@@ -564,6 +586,7 @@ export async function createPlatformAccount(
       },
       select: { id: true, platform: true, externalAccountId: true, displayName: true, status: true, createdAt: true },
     });
+    await lockMemberPlatformSlot(tx, { organizationId, userId: actorUserId, platform: input.platform, platformAccountId: account.id });
     await tx.auditLog.create({
       data: {
         organizationId,
@@ -571,7 +594,7 @@ export async function createPlatformAccount(
         action: "platform_account.registered",
         resourceType: "platform_account",
         resourceId: account.id,
-        metadata: { platform: account.platform, externalAccountId: account.externalAccountId, displayName: account.displayName },
+        metadata: { platform: account.platform, externalAccountId: account.externalAccountId, displayName: account.displayName, memberBindingCreated: !slot },
         correlationId,
       },
     });
@@ -580,7 +603,15 @@ export async function createPlatformAccount(
 }
 
 export async function listPlatformAccounts(actorUserId: string, organizationId: string) {
-  await requireOrganizationMember(actorUserId, organizationId);
+  const membership = await requireOrganizationMember(actorUserId, organizationId);
+  if (membership.organization.ownerUserId !== actorUserId && membership.role !== "ADMIN") {
+    const [slots, assignments] = await Promise.all([
+      prisma.memberPlatformConnection.findMany({ where: { organizationId, userId: actorUserId }, select: { platformAccountId: true } }),
+      prisma.destinationAssignment.findMany({ where: { organizationId, membershipId: membership.id }, select: { platformAccountId: true } }),
+    ]);
+    const ids = [...new Set([...slots, ...assignments].map((row) => row.platformAccountId))];
+    return prisma.platformAccount.findMany({ where: { organizationId, status: "ACTIVE", id: { in: ids } }, orderBy: [{ platform: "asc" }, { displayName: "asc" }], select: { id: true, platform: true, externalAccountId: true, displayName: true, status: true, createdAt: true } });
+  }
   return prisma.platformAccount.findMany({
     where: { organizationId, status: "ACTIVE" },
     orderBy: [{ platform: "asc" }, { displayName: "asc" }],
@@ -618,6 +649,11 @@ export async function replaceDestinationAssignments(
       : [];
     if (accounts.length !== uniqueIds.length) {
       throw new AppError(400, "INVALID_PLATFORM_ACCOUNT", "One or more platform accounts are not active in this organization");
+    }
+
+    const lockedSlots = await tx.memberPlatformConnection.findMany({ where: { organizationId, userId: target.userId, platform: { in: accounts.map((account) => account.platform) } }, select: { platform: true, platformAccountId: true } });
+    if (accounts.some((account) => lockedSlots.some((slot) => slot.platform === account.platform && slot.platformAccountId !== account.id))) {
+      throw new AppError(409, "PLATFORM_ACCOUNT_LOCKED", "A member's connected account for this platform cannot be reassigned");
     }
 
     if (!hasOneAccountPerPlatform(accounts)) {

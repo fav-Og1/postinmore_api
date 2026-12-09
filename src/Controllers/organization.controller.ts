@@ -57,9 +57,10 @@ export async function updateCurrentOrganizationController(request: FastifyReques
 }
 
 export async function listCurrentOrganizationMembersController(request: FastifyRequest, reply: FastifyReply) {
+  const query = parseBody(z.object({ cursor: z.string().uuid().optional(), limit: z.coerce.number().int().min(1).max(100).default(25) }).strict(), request.query);
   const identity = await requireIdentity(request);
   const organizationId = getOrganizationId(request);
-  return reply.send({ members: await listOrganizationMembers(identity.userId, organizationId) });
+  return reply.send(await listOrganizationMembers(identity.userId, organizationId, query.cursor, query.limit));
 }
 
 export async function updateMemberAccessController(request: FastifyRequest, reply: FastifyReply) {

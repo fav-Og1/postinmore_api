@@ -19,7 +19,8 @@ import {
   revokeMembershipController,
   transferOwnershipController,
 } from "../Controllers/organization.controller.js";
-import { saveManualMetaTokenController } from "../Controllers/platform-account.controller.js";
+import { getApprovalPolicyController, setApprovalPolicyController } from "../Controllers/content.controller.js";
+import { disconnectPlatformAccountController } from "../Controllers/outstand-connection.controller.js";
 
 const organizationHeader = {
   type: "object",
@@ -77,8 +78,34 @@ export const organizationRoutes: FastifyPluginAsync = async (app) => {
       tags: ["organizations"],
       summary: "List active members in the selected organization",
       headers: organizationHeader,
+      querystring: { type: "object", additionalProperties: false, properties: { cursor: { type: "string", format: "uuid" }, limit: { type: "integer", minimum: 1, maximum: 100, default: 25 } } },
     },
   }, listCurrentOrganizationMembersController);
+
+  app.get("/current/content-approval-policy", {
+    schema: { tags: ["organizations"], summary: "Get the selected organization's content approval policy", headers: organizationHeader },
+  }, getApprovalPolicyController);
+
+  app.put("/current/content-approval-policy", {
+    schema: {
+      tags: ["organizations"],
+      summary: "Configure content approval and assigned reviewers",
+      headers: organizationHeader,
+      body: {
+        type: "object", additionalProperties: false, required: ["enabled"],
+        properties: {
+          enabled: { type: "boolean" }, defaultRequired: { type: "boolean", default: true },
+          reviewerMembershipIds: { type: "array", maxItems: 100, items: { type: "string", format: "uuid" }, default: [] },
+          rules: { type: "array", maxItems: 100, default: [], items: { type: "object", additionalProperties: false, required: ["required"], properties: {
+            submitterMembershipIds: { type: "array", maxItems: 100, items: { type: "string", format: "uuid" }, default: [] },
+            categories: { type: "array", maxItems: 4, items: { type: "string", enum: ["GLOBAL", "SOCIAL", "COMMUNITY_MESSAGING", "PUBLISHING_PLATFORMS"] }, default: [] },
+            platformAccountIds: { type: "array", maxItems: 100, items: { type: "string", format: "uuid" }, default: [] },
+            required: { type: "boolean" }, reviewerMembershipIds: { type: "array", maxItems: 100, items: { type: "string", format: "uuid" }, default: [] },
+          } } },
+        },
+      },
+    },
+  }, setApprovalPolicyController);
 
   app.put("/current/members/:membershipId/access", {
     schema: {
@@ -162,14 +189,14 @@ export const organizationRoutes: FastifyPluginAsync = async (app) => {
   app.post("/current/platform-accounts", {
     schema: {
       tags: ["organizations"],
-      summary: "Register an organization-owned external platform account",
+      summary: "Register a channel for the authenticated organization member and permanently lock their platform slot",
       headers: organizationHeader,
       body: {
         type: "object",
         additionalProperties: false,
         required: ["platform", "externalAccountId", "displayName"],
         properties: {
-          platform: { type: "string", enum: ["FACEBOOK", "INSTAGRAM", "TIKTOK", "X", "LINKEDIN", "THREADS", "PINTEREST", "YOUTUBE", "BLUESKY", "MASTODON", "TUMBLR", "VK", "ODNOKLASSNIKI", "WECHAT", "DOUYIN", "WHATSAPP", "TELEGRAM", "DISCORD", "LINE", "KAKAOTALK", "ZALO", "REDDIT", "WORDPRESS", "GHOST", "DEV_COMMUNITY", "MEDIUM", "SUBSTACK", "NAVER_CAFE"] },
+          platform: { type: "string", enum: ["TIKTOK", "X", "LINKEDIN", "THREADS", "PINTEREST", "YOUTUBE", "BLUESKY", "MASTODON", "TUMBLR", "VK", "ODNOKLASSNIKI", "WECHAT", "DOUYIN", "WHATSAPP", "TELEGRAM", "DISCORD", "LINE", "KAKAOTALK", "ZALO", "REDDIT", "WORDPRESS", "GHOST", "DEV_COMMUNITY", "MEDIUM", "SUBSTACK", "NAVER_CAFE"] },
           externalAccountId: { type: "string", minLength: 1, maxLength: 255 },
           displayName: { type: "string", minLength: 1, maxLength: 160 },
         },
@@ -185,23 +212,9 @@ export const organizationRoutes: FastifyPluginAsync = async (app) => {
     },
   }, listPlatformAccountsController);
 
-  app.put("/current/platform-accounts/:accountId/manual-token", {
-    schema: {
-      tags: ["organizations"],
-      summary: "Store an encrypted user-provided Facebook or Instagram access token",
-      headers: organizationHeader,
-      params: { type: "object", required: ["accountId"], properties: { accountId: { type: "string", format: "uuid" } } },
-      body: {
-        type: "object",
-        additionalProperties: false,
-        required: ["accessToken"],
-        properties: {
-          accessToken: { type: "string", minLength: 10, maxLength: 8192 },
-          expiresAt: { type: "string", format: "date-time" },
-        },
-      },
-    },
-  }, saveManualMetaTokenController);
+  app.delete("/current/platform-accounts/:accountId", {
+    schema: { tags: ["organizations"], summary: "Disconnect a platform account and cancel its pending publishing jobs", headers: organizationHeader, params: { type: "object", required: ["accountId"], properties: { accountId: { type: "string", format: "uuid" } } } },
+  }, disconnectPlatformAccountController);
 
   app.put("/current/members/:membershipId/destinations", {
     schema: {

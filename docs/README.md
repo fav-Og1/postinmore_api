@@ -19,8 +19,8 @@ Each numbered file has a stable position in the implementation reading order. Re
 
 - `src/app.ts`, `src/server.ts`: HTTP application and process startup.
 - `src/config/`: validated runtime configuration; `.env.example` enumerates local and integration keys.
-- `src/modules/`: domain use cases organized by bounded domain (identity, billing, organization administration, a draft-content foundation, and manual Meta-token encryption are implemented; media, approvals, provider publishing, and notifications follow).
-- `src/Controllers/`, `src/Routes/`, `src/Middlewares/`: HTTP boundary, versioned routing, and reusable request policies. Identity, organization, member-access, draft content, and manual Meta-token routes are implemented.
+- `src/modules/`: domain use cases organized by bounded domain, including identity, billing, organization administration, content, media, approvals, provider publishing, and notifications.
+- `src/Controllers/`, `src/Routes/`, `src/Middlewares/`: HTTP boundary, versioned routing, and reusable request policies for identity, organizations, content, media, publishing, and integrations.
 - `src/Services/`: cross-domain infrastructure services and typed provider clients.
 - `src/database/`, `prisma/`: database client, schema, migrations, and transaction helpers.
 - `src/types/`, `src/Utils/`: shared contracts and small utilities.

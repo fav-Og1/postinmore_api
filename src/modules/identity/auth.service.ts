@@ -133,12 +133,14 @@ async function consumeChallenge(input: {
   }
 }
 
-function publicUser(user: { id: string; email: string | null; displayName: string; emailVerifiedAt: Date | null }) {
+function publicUser(user: { id: string; email: string | null; displayName: string; emailVerifiedAt: Date | null; isPlatformAdmin?: boolean; mustChangePassword?: boolean }) {
   return {
     id: user.id,
     email: user.email,
     displayName: user.displayName,
     emailVerified: user.emailVerifiedAt !== null,
+    isPlatformAdmin: user.isPlatformAdmin ?? false,
+    mustChangePassword: user.mustChangePassword ?? false,
   };
 }
 
@@ -179,7 +181,7 @@ export async function signUp(input: {
             displayName: input.displayName.trim(),
             emailVerifiedAt: now,
           },
-          select: { id: true, email: true, displayName: true, emailVerifiedAt: true },
+          select: { id: true, email: true, displayName: true, emailVerifiedAt: true, isPlatformAdmin: true, mustChangePassword: true },
         });
         await tx.membership.create({
           data: {
@@ -227,7 +229,7 @@ export async function signUp(input: {
           },
         },
       },
-      select: { id: true, email: true, displayName: true, emailVerifiedAt: true },
+      select: { id: true, email: true, displayName: true, emailVerifiedAt: true, isPlatformAdmin: true, mustChangePassword: true },
     });
     const tokens = await createSession(user.id);
     let verificationEmailSent = false;
@@ -268,7 +270,7 @@ export async function refresh(refreshToken: string) {
 export async function resendEmailVerification(emailInput: string): Promise<void> {
   const user = await prisma.user.findUnique({
     where: { email: emailInput.trim().toLowerCase() },
-    select: { id: true, email: true, displayName: true, emailVerifiedAt: true },
+    select: { id: true, email: true, displayName: true, emailVerifiedAt: true, isPlatformAdmin: true, mustChangePassword: true },
   });
   if (!user || !user.email || user.emailVerifiedAt) return;
   await deliverChallenge(user, "EMAIL_VERIFICATION");
@@ -351,6 +353,8 @@ export async function getCurrentUser(userId: string) {
       email: true,
       displayName: true,
       emailVerifiedAt: true,
+      isPlatformAdmin: true,
+      mustChangePassword: true,
       memberships: {
         where: { status: "ACTIVE" },
         select: {
@@ -376,7 +380,7 @@ export async function updateProfile(userId: string, displayName: string) {
   const user = await prisma.user.update({
     where: { id: userId },
     data: { displayName: displayName.trim() },
-    select: { id: true, email: true, displayName: true, emailVerifiedAt: true },
+    select: { id: true, email: true, displayName: true, emailVerifiedAt: true, isPlatformAdmin: true, mustChangePassword: true },
   });
   return publicUser(user);
 }
@@ -388,7 +392,7 @@ export async function changePassword(userId: string, currentPassword: string, ne
   }
   const passwordHash = await hashPassword(newPassword);
   await prisma.$transaction([
-    prisma.user.update({ where: { id: userId }, data: { passwordHash } }),
+    prisma.user.update({ where: { id: userId }, data: { passwordHash, mustChangePassword: false } }),
     prisma.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } }),
   ]);
 }

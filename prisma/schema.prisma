@@ -100,8 +100,20 @@ enum PlatformAccountStatus {
 }
 
 enum PlatformConnectionMode {
-  MANUAL_TOKEN
   OAUTH
+}
+
+enum SocialConnectionProvider {
+  NATIVE
+  OUTSTAND
+}
+
+enum OutstandConnectionStatus {
+  STARTED
+  FACEBOOK_SELECTION
+  COMPLETED
+  FAILED
+  EXPIRED
 }
 
 enum ContentStatus {
@@ -125,6 +137,48 @@ enum PublishingJobStatus {
   CANCELLED
   REQUIRES_MANUAL_ACTION
   AWAITING_CONFIRMATION
+}
+
+enum PublicationLinkStatus {
+  PENDING
+  AVAILABLE
+  UNAVAILABLE
+}
+
+enum MediaAssetStatus {
+  PENDING_UPLOAD
+  UPLOADED
+  PROCESSING
+  READY
+  PROCESSING_FAILED
+  DELETE_PENDING
+  DELETED
+}
+
+enum MediaResourceType {
+  IMAGE
+  VIDEO
+}
+
+enum ContentApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  INVALIDATED
+}
+
+enum ApprovalDecisionStatus {
+  APPROVED
+  REJECTED
+}
+
+enum NotificationType {
+  CONTENT_SCHEDULED
+  CONTENT_NEEDS_APPROVAL
+  APPROVAL_DECIDED
+  PUBLISH_SUCCEEDED
+  PUBLISH_FAILED
+  PUBLISH_REQUIRES_ACTION
 }
 
 enum SubscriptionTier {
@@ -217,6 +271,8 @@ model User {
   passwordHash       String       @db.VarChar(255)
   displayName        String       @db.VarChar(120)
   emailVerifiedAt    DateTime?    @db.Timestamptz(3)
+  isPlatformAdmin    Boolean      @default(false)
+  mustChangePassword Boolean      @default(false)
   createdAt          DateTime     @default(now()) @db.Timestamptz(3)
   updatedAt          DateTime     @updatedAt @db.Timestamptz(3)
   ownedOrganizations Organization[] @relation("OrganizationOwner")
@@ -231,9 +287,20 @@ model User {
   acceptedInvitations OrganizationInvitation[] @relation("InvitationAccepter")
   initiatedPayments PaymentTransaction[] @relation("PaymentInitiator")
   oauthIdentities OAuthIdentity[]
+  integrationOAuthStates IntegrationOAuthState[]
+  outstandConnectionAttempts OutstandConnectionAttempt[]
   createdContent Content[]
   createdContentVersions ContentVersion[]
+  uploadedMedia MediaAsset[]
+  submittedApprovals ContentApproval[] @relation("ApprovalSubmitter")
+  decidedApprovals ContentApproval[] @relation("ApprovalDecider")
+  approvalDecisions ApprovalDecision[]
+  requestedPublishingJobs PublishingJob[] @relation("PublishingJobRequester")
+  memberPlatformConnections MemberPlatformConnection[]
+  notifications Notification[]
+  notificationPreferences NotificationPreference[]
 
+  @@index([isPlatformAdmin])
   @@index([createdAt])
 }
 
@@ -251,6 +318,7 @@ model Organization {
   invitations OrganizationInvitation[]
   auditEvents AuditLog[]
   platformAccounts PlatformAccount[]
+  memberPlatformConnections MemberPlatformConnection[]
   destinationAssignments DestinationAssignment[]
   billingCustomer BillingCustomer?
   subscriptions OrganizationSubscription[]
@@ -263,6 +331,18 @@ model Organization {
   contentVersions ContentVersion[]
   contentDestinations ContentDestination[]
   publishingJobs PublishingJob[]
+  notifications Notification[]
+  notificationPreferences NotificationPreference[]
+  publishingAttempts PublishingAttempt[]
+  mediaAssets MediaAsset[]
+  mediaVariants MediaVariant[]
+  contentMedia ContentMedia[]
+  approvalPolicy ApprovalPolicy?
+  approvalReviewers ApprovalReviewer[]
+  integrationOAuthStates IntegrationOAuthState[]
+  outstandConnectionAttempts OutstandConnectionAttempt[]
+  contentApprovals ContentApproval[]
+  approvalDecisions ApprovalDecision[]
 
   @@index([ownerUserId])
   @@index([createdAt])
@@ -279,11 +359,16 @@ model PlatformAccount {
   updatedAt      DateTime              @updatedAt @db.Timestamptz(3)
   organization   Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   assignments    DestinationAssignment[]
+  memberConnections MemberPlatformConnection[]
   connectionMode PlatformConnectionMode?
   encryptedAccessToken String?          @db.Text
   encryptedRefreshToken String?         @db.Text
   tokenExpiresAt DateTime?              @db.Timestamptz(3)
   grantedScopes String[]                 @default([])
+  provider       SocialConnectionProvider @default(NATIVE)
+  outstandAccountId String?             @unique @db.VarChar(255)
+  providerConnectedAt DateTime?          @db.Timestamptz(3)
+  providerMetadata Json?
   tokenUpdatedAt DateTime?               @db.Timestamptz(3)
   contentDestinations ContentDestination[]
   publishingJobs PublishingJob[]
@@ -291,6 +376,66 @@ model PlatformAccount {
   @@unique([organizationId, id])
   @@unique([organizationId, platform, externalAccountId])
   @@index([organizationId, status, platform])
+}
+
+model IntegrationOAuthState {
+  id                    String           @id @default(uuid()) @db.Uuid
+  organizationId        String           @db.Uuid
+  userId                String           @db.Uuid
+  platform              ExternalPlatform
+  stateHash             String           @unique @db.Char(64)
+  encryptedCodeVerifier String?          @db.Text
+  expiresAt             DateTime         @db.Timestamptz(3)
+  consumedAt            DateTime?        @db.Timestamptz(3)
+  createdAt             DateTime         @default(now()) @db.Timestamptz(3)
+  organization          Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user                  User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, platform, expiresAt])
+  @@index([expiresAt, consumedAt])
+}
+
+model OutstandConnectionAttempt {
+  id                String                   @id @default(uuid()) @db.Uuid
+  organizationId    String                   @db.Uuid
+  userId            String                   @db.Uuid
+  platform          ExternalPlatform
+  status            OutstandConnectionStatus @default(STARTED)
+  encryptedSession  String?                  @db.Text
+  pendingAccounts   Json?
+  expiresAt         DateTime                 @db.Timestamptz(3)
+  completedAt       DateTime?                @db.Timestamptz(3)
+  createdAt         DateTime                 @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime                 @updatedAt @db.Timestamptz(3)
+  organization      Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user              User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, userId, platform, status, expiresAt])
+  @@index([expiresAt, status])
+}
+
+model OutstandWebhookReceipt {
+  id          String   @id @default(uuid()) @db.Uuid
+  bodyDigest  String   @unique @db.Char(64)
+  event       String   @db.VarChar(100)
+  receivedAt  DateTime @default(now()) @db.Timestamptz(3)
+  processedAt DateTime? @db.Timestamptz(3)
+}
+
+model MemberPlatformConnection {
+  id                String          @id @default(uuid()) @db.Uuid
+  organizationId    String          @db.Uuid
+  userId            String          @db.Uuid
+  platform          ExternalPlatform
+  platformAccountId String          @db.Uuid
+  createdAt         DateTime        @default(now()) @db.Timestamptz(3)
+  organization      Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user              User            @relation(fields: [userId], references: [id], onDelete: Restrict)
+  platformAccount   PlatformAccount @relation(fields: [organizationId, platformAccountId], references: [organizationId, id], onDelete: Cascade)
+
+  @@unique([organizationId, userId, platform], map: "MemberPlatformConnection_org_user_platform_key")
+  @@unique([organizationId, userId, platformAccountId], map: "MemberPlatformConnection_org_user_account_key")
+  @@index([organizationId, platformAccountId])
 }
 
 model DestinationAssignment {
@@ -348,6 +493,8 @@ model Membership {
   permissions    MembershipPermission[]
   categoryRoles  MembershipCategoryRole[]
   destinationAssignments DestinationAssignment[]
+  approvalReviewerFor ApprovalReviewer[]
+  approvalDecisions ApprovalDecision[]
 
   @@unique([organizationId, userId])
   @@unique([organizationId, id])
@@ -444,7 +591,10 @@ model Content {
   structuredBody   Json
   status           ContentStatus @default(DRAFT)
   currentVersion   Int           @default(1)
+  approvedVersion  Int?
   scheduledAt      DateTime?     @db.Timestamptz(3)
+  commitKey        String?       @db.VarChar(255)
+  commitAction     String?       @db.VarChar(24)
   timezone         String        @default("UTC") @db.VarChar(64)
   publishedAt      DateTime?     @db.Timestamptz(3)
   createdAt        DateTime      @default(now()) @db.Timestamptz(3)
@@ -453,9 +603,12 @@ model Content {
   createdBy        User          @relation(fields: [createdById], references: [id], onDelete: Restrict)
   versions         ContentVersion[]
   destinations    ContentDestination[]
+  media           ContentMedia[]
+  approvals       ContentApproval[]
   publishingJobs  PublishingJob[]
 
   @@unique([organizationId, id])
+  @@unique([organizationId, createdById, commitKey])
   @@index([organizationId, status, scheduledAt])
   @@index([organizationId, updatedAt])
 }
@@ -468,12 +621,14 @@ model ContentVersion {
   title          String?      @db.VarChar(240)
   body           String       @db.Text
   structuredBody Json
+  snapshot       Json          @default("{}")
   createdById    String       @db.Uuid
   createdAt      DateTime     @default(now()) @db.Timestamptz(3)
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   content        Content      @relation(fields: [organizationId, contentId], references: [organizationId, id], onDelete: Cascade)
   createdBy      User         @relation(fields: [createdById], references: [id], onDelete: Restrict)
   publishingJobs PublishingJob[]
+  approvals ContentApproval[]
 
   @@unique([contentId, version])
   @@unique([organizationId, id])
@@ -495,21 +650,170 @@ model ContentDestination {
   @@index([organizationId, contentId])
 }
 
+model MediaAsset {
+  id                String           @id @default(uuid()) @db.Uuid
+  organizationId    String           @db.Uuid
+  uploadedById      String           @db.Uuid
+  storageProvider   String           @default("S3") @db.VarChar(32)
+  storageBucket     String           @db.VarChar(255)
+  storageKey        String           @db.VarChar(1024)
+  originalFilename  String           @db.VarChar(255)
+  mimeType          String           @db.VarChar(128)
+  resourceType      MediaResourceType
+  fileSize          BigInt
+  checksum          String?          @db.VarChar(128)
+  width             Int?
+  height            Int?
+  durationSeconds   Float?
+  metadata          Json?
+  status            MediaAssetStatus @default(PENDING_UPLOAD)
+  uploadExpiresAt   DateTime?        @db.Timestamptz(3)
+  unusedExpiresAt   DateTime?        @db.Timestamptz(3)
+  usedAt            DateTime?        @db.Timestamptz(3)
+  multipartUploadId String?          @db.VarChar(512)
+  processingError  String?           @db.Text
+  deletedAt         DateTime?        @db.Timestamptz(3)
+  createdAt         DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime         @updatedAt @db.Timestamptz(3)
+  organization      Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  uploadedBy        User             @relation(fields: [uploadedById], references: [id], onDelete: Restrict)
+  variants          MediaVariant[]
+  content           ContentMedia[]
+
+  @@unique([organizationId, id])
+  @@unique([storageBucket, storageKey])
+  @@index([organizationId, status, createdAt])
+  @@index([organizationId, uploadedById, status, createdAt])
+  @@index([status, unusedExpiresAt])
+}
+
+model MediaVariant {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  mediaAssetId   String       @db.Uuid
+  variantType    String       @db.VarChar(32)
+  storageBucket  String       @db.VarChar(255)
+  storageKey     String       @db.VarChar(1024)
+  mimeType       String       @db.VarChar(128)
+  fileSize       BigInt
+  width          Int?
+  height         Int?
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  mediaAsset     MediaAsset   @relation(fields: [organizationId, mediaAssetId], references: [organizationId, id], onDelete: Cascade)
+
+  @@unique([mediaAssetId, variantType])
+  @@index([organizationId, mediaAssetId])
+}
+
+model ContentMedia {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  contentId      String       @db.Uuid
+  mediaAssetId   String       @db.Uuid
+  position       Int
+  mediaRole      String       @default("ATTACHMENT") @db.VarChar(32)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  content        Content      @relation(fields: [organizationId, contentId], references: [organizationId, id], onDelete: Cascade)
+  mediaAsset     MediaAsset   @relation(fields: [organizationId, mediaAssetId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([contentId, mediaAssetId])
+  @@unique([contentId, position])
+  @@index([organizationId, mediaAssetId])
+}
+
+model ApprovalPolicy {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @unique @db.Uuid
+  enabled        Boolean      @default(false)
+  defaultRequired Boolean     @default(true)
+  rules          Json         @default("[]")
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  reviewers      ApprovalReviewer[]
+
+  @@unique([organizationId, id])
+}
+
+model ApprovalReviewer {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  policyId       String       @db.Uuid
+  membershipId   String       @db.Uuid
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  policy         ApprovalPolicy @relation(fields: [organizationId, policyId], references: [organizationId, id], onDelete: Cascade)
+  membership     Membership   @relation(fields: [organizationId, membershipId], references: [organizationId, id], onDelete: Cascade)
+
+  @@unique([policyId, membershipId])
+  @@index([organizationId, membershipId])
+}
+
+model ContentApproval {
+  id               String                @id @default(uuid()) @db.Uuid
+  organizationId   String                @db.Uuid
+  contentId        String                @db.Uuid
+  contentVersionId String                @db.Uuid
+  status           ContentApprovalStatus @default(PENDING)
+  submittedById    String                @db.Uuid
+  decidedById      String?               @db.Uuid
+  decisionComment  String?               @db.Text
+  submittedAt      DateTime              @default(now()) @db.Timestamptz(3)
+  decidedAt        DateTime?             @db.Timestamptz(3)
+  organization     Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  content          Content               @relation(fields: [organizationId, contentId], references: [organizationId, id], onDelete: Cascade)
+  contentVersion   ContentVersion        @relation(fields: [organizationId, contentVersionId], references: [organizationId, id], onDelete: Restrict)
+  submittedBy      User                  @relation("ApprovalSubmitter", fields: [submittedById], references: [id], onDelete: Restrict)
+  decidedBy        User?                 @relation("ApprovalDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+  decisions        ApprovalDecision[]
+
+  @@unique([organizationId, id])
+  @@unique([contentVersionId])
+  @@index([organizationId, status, submittedAt])
+}
+
+model ApprovalDecision {
+  id               String                @id @default(uuid()) @db.Uuid
+  organizationId   String                @db.Uuid
+  contentApprovalId String               @db.Uuid
+  membershipId     String                @db.Uuid
+  userId           String                @db.Uuid
+  decision         ApprovalDecisionStatus
+  comment          String?               @db.Text
+  createdAt        DateTime              @default(now()) @db.Timestamptz(3)
+  organization     Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  contentApproval  ContentApproval       @relation(fields: [organizationId, contentApprovalId], references: [organizationId, id], onDelete: Cascade)
+  membership       Membership            @relation(fields: [organizationId, membershipId], references: [organizationId, id], onDelete: Restrict)
+  user             User                  @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, contentApprovalId, createdAt])
+}
+
 model PublishingJob {
   id                String             @id @default(uuid()) @db.Uuid
   organizationId    String             @db.Uuid
   contentId         String             @db.Uuid
   contentVersionId  String             @db.Uuid
   platformAccountId String             @db.Uuid
+  requestedById     String             @db.Uuid
   status            PublishingJobStatus @default(PENDING)
   scheduledAt       DateTime?          @db.Timestamptz(3)
   startedAt         DateTime?          @db.Timestamptz(3)
   completedAt       DateTime?          @db.Timestamptz(3)
   publishedAt       DateTime?          @db.Timestamptz(3)
   externalPostId    String?            @db.VarChar(512)
+  providerPostId    String?            @db.VarChar(512)
   externalPostUrl   String?            @db.VarChar(2048)
+  externalMediaId   String?            @db.VarChar(512)
+  platformResponse  Json?
+  linkStatus        PublicationLinkStatus @default(PENDING)
   idempotencyKey    String             @db.VarChar(255)
   attemptCount      Int                @default(0)
+  maxAttempts       Int                @default(5)
+  lastAttemptAt     DateTime?          @db.Timestamptz(3)
+  nextStatusCheckAt DateTime?          @db.Timestamptz(3)
   errorCode         String?            @db.VarChar(128)
   errorMessage      String?            @db.Text
   createdAt         DateTime           @default(now()) @db.Timestamptz(3)
@@ -518,10 +822,68 @@ model PublishingJob {
   content           Content            @relation(fields: [organizationId, contentId], references: [organizationId, id], onDelete: Cascade)
   contentVersion    ContentVersion     @relation(fields: [organizationId, contentVersionId], references: [organizationId, id], onDelete: Restrict)
   platformAccount   PlatformAccount   @relation(fields: [organizationId, platformAccountId], references: [organizationId, id], onDelete: Restrict)
+  requestedBy       User              @relation("PublishingJobRequester", fields: [requestedById], references: [id], onDelete: Restrict)
+  attempts           PublishingAttempt[]
 
+  @@unique([organizationId, id])
   @@unique([organizationId, idempotencyKey])
+  @@index([providerPostId])
   @@index([organizationId, status, scheduledAt])
   @@index([organizationId, contentId, createdAt])
+}
+
+model PublishingAttempt {
+  id             String              @id @default(uuid()) @db.Uuid
+  organizationId String              @db.Uuid
+  publishingJobId String             @db.Uuid
+  attemptNumber  Int
+  startedAt      DateTime            @default(now()) @db.Timestamptz(3)
+  completedAt    DateTime?           @db.Timestamptz(3)
+  status         PublishingJobStatus @default(PROCESSING)
+  errorCode      String?             @db.VarChar(128)
+  errorMessage   String?             @db.Text
+  providerResponse Json?
+  organization   Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  publishingJob  PublishingJob       @relation(fields: [organizationId, publishingJobId], references: [organizationId, id], onDelete: Cascade)
+
+  @@unique([publishingJobId, attemptNumber])
+  @@index([organizationId, publishingJobId, startedAt])
+}
+
+model Notification {
+  id             String           @id @default(uuid()) @db.Uuid
+  organizationId String           @db.Uuid
+  userId         String           @db.Uuid
+  type           NotificationType
+  title          String           @db.VarChar(200)
+  body           String           @db.VarChar(1000)
+  resourceType   String?          @db.VarChar(64)
+  resourceId     String?          @db.Uuid
+  data           Json             @default("{}")
+  readAt         DateTime?        @db.Timestamptz(3)
+  createdAt      DateTime         @default(now()) @db.Timestamptz(3)
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, userId, createdAt])
+  @@index([organizationId, userId, readAt, createdAt])
+}
+
+model NotificationPreference {
+  id                 String       @id @default(uuid()) @db.Uuid
+  organizationId     String       @db.Uuid
+  userId             String       @db.Uuid
+  approvalNeeded     Boolean      @default(true)
+  approvalDecisions  Boolean      @default(true)
+  publishSuccess     Boolean      @default(false)
+  publishFailure     Boolean      @default(true)
+  contentScheduled   Boolean      @default(false)
+  createdAt          DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime     @updatedAt @db.Timestamptz(3)
+  organization       Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user               User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
 }
 
 model BillingPlan {

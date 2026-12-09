@@ -1261,3 +1261,6 @@ Do not attempt to implement all platforms at once. Validate the adapter architec
 Produce clean, typed, maintainable and documented code.
 
 The backend must be designed for reliability and future platform expansion, not merely for demonstrating a working prototype.
+
+
+ 

@@ -12,7 +12,6 @@ import { prisma } from "./database/prisma.js";
 import { redis } from "./database/redis.js";
 import { AppError } from "./Utils/errors.js";
 import { v1Routes } from "./Routes/v1.routes.js";
-import { registerPaystackWebhookRoute } from "./Routes/webhook.routes.js";
 import { allowedHttpOrigins } from "./config/http-origins.js";
 
 export async function createApp(): Promise<FastifyInstance> {
@@ -163,7 +162,7 @@ export async function createApp(): Promise<FastifyInstance> {
   });
 
   await app.register(v1Routes, { prefix: "/v1" });
-  registerPaystackWebhookRoute(app, "/api/v1/webhooks/paystack");
+  await app.register(v1Routes, { prefix: "/api/v1" });
 
   app.addHook("onClose", async () => {
     await Promise.allSettled([

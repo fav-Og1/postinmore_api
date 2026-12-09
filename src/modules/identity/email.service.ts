@@ -52,3 +52,4 @@ export async function sendOrganizationInvitation(input: {
   });
   if (error) throw new AppError(503, "EMAIL_DELIVERY_FAILED", "Email delivery failed. Please try again later");
 }
+

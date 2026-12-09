@@ -49,6 +49,10 @@ const normalizedEnv = {
   TIKTOK_OAUTH_REDIRECT_URI:
     process.env.TIKTOK_OAUTH_REDIRECT_URI ||
     getOAuthRedirectUri(oauthCallbackBaseUrl, "tiktok"),
+  GOOGLE_CHANNEL_OAUTH_REDIRECT_URI: process.env.GOOGLE_CHANNEL_OAUTH_REDIRECT_URI || `${oauthCallbackBaseUrl.replace(/\/$/, "")}/v1/platform-connections/oauth/google/callback`,
+  TIKTOK_CHANNEL_OAUTH_REDIRECT_URI: process.env.TIKTOK_CHANNEL_OAUTH_REDIRECT_URI || `${oauthCallbackBaseUrl.replace(/\/$/, "")}/v1/platform-connections/oauth/tiktok/callback`,
+  LINKEDIN_CHANNEL_OAUTH_REDIRECT_URI: process.env.LINKEDIN_CHANNEL_OAUTH_REDIRECT_URI || `${oauthCallbackBaseUrl.replace(/\/$/, "")}/v1/platform-connections/oauth/linkedin/callback`,
+  X_CHANNEL_OAUTH_REDIRECT_URI: process.env.X_CHANNEL_OAUTH_REDIRECT_URI || `${oauthCallbackBaseUrl.replace(/\/$/, "")}/v1/platform-connections/oauth/x/callback`,
   PAYSTACK_CALLBACK_URL:
     process.env.PAYSTACK_CALLBACK_URL ||
     `${paystackBaseUrl}/v1/billing/checkout/callback`,
@@ -70,6 +74,17 @@ const envSchema = z.object({
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
   DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().min(1),
+  OBJECT_STORAGE_ENDPOINT: z.string().default(""),
+  OBJECT_STORAGE_REGION: z.string().min(1).default("us-east-1"),
+  OBJECT_STORAGE_BUCKET: z.string().min(1).default("digital-saturation-media"),
+  OBJECT_STORAGE_ACCESS_KEY: z.string().default(""),
+  OBJECT_STORAGE_SECRET_KEY: z.string().default(""),
+  OBJECT_STORAGE_FORCE_PATH_STYLE: z.string().default("false"),
+  MEDIA_MAX_FILE_SIZE_BYTES: z.coerce.number().int().positive().default(536_870_912),
+  MEDIA_ORGANIZATION_QUOTA_BYTES: z.coerce.number().int().positive().default(5_368_709_120),
+  MEDIA_UNUSED_RETENTION_HOURS: z.coerce.number().int().min(1).max(720).default(24),
+  FFMPEG_PATH: z.string().default("ffmpeg"),
+  FFPROBE_PATH: z.string().default("ffprobe"),
   JWT_ACCESS_SECRET: z.string().min(32),
   JWT_REFRESH_SECRET: z.string().min(32),
   OTP_HASHING_SECRET: z.string().min(32),
@@ -103,6 +118,27 @@ const envSchema = z.object({
   TIKTOK_CLIENT_KEY: z.string().default(""),
   TIKTOK_CLIENT_SECRET: z.string().default(""),
   TIKTOK_OAUTH_REDIRECT_URI: z.string().url(),
+  GOOGLE_CHANNEL_OAUTH_REDIRECT_URI: z.string().url(),
+  TIKTOK_CHANNEL_OAUTH_REDIRECT_URI: z.string().url(),
+  LINKEDIN_CLIENT_ID: z.string().default(""),
+  LINKEDIN_CLIENT_SECRET: z.string().default(""),
+  LINKEDIN_CHANNEL_OAUTH_REDIRECT_URI: z.string().url(),
+  X_OAUTH_CLIENT_ID: z.string().default(""),
+  X_OAUTH_CLIENT_SECRET: z.string().default(""),
+  X_CHANNEL_OAUTH_REDIRECT_URI: z.string().url(),
+  OUTSTAND_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
+  OUTSTAND_API_BASE_URL: z.string().url().default("https://api.outstand.so"),
+  OUTSTAND_API_KEY: z.string().default(""),
+  OUTSTAND_WEBHOOK_SECRET: z.string().default(""),
+}).superRefine((value, context) => {
+  if (value.OUTSTAND_ENABLED && (!value.OUTSTAND_API_KEY || !value.OUTSTAND_WEBHOOK_SECRET)) {
+    context.addIssue({ code: "custom", path: ["OUTSTAND_API_KEY"], message: "OUTSTAND_ENABLED, OUTSTAND_API_KEY, and OUTSTAND_WEBHOOK_SECRET are required for Facebook and Instagram connections" });
+  }
+  if (value.OUTSTAND_ENABLED) {
+    const encryptionKey = value.PLATFORM_CREDENTIAL_ENCRYPTION_KEY;
+    const keyBytes = /^[a-f0-9]{64}$/i.test(encryptionKey) ? Buffer.from(encryptionKey, "hex") : Buffer.from(encryptionKey, "base64");
+    if (keyBytes.byteLength !== 32) context.addIssue({ code: "custom", path: ["PLATFORM_CREDENTIAL_ENCRYPTION_KEY"], message: "Outstand callback sessions require a valid 32-byte platform credential encryption key" });
+  }
 });
 
 const parsed = envSchema.safeParse(normalizedEnv);

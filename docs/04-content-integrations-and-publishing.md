@@ -16,7 +16,7 @@ Important boundaries: WhatsApp Status is not a Cloud API publishing feature; Sto
 
 ## Account connections and tutorials
 
-Organization integration credentials are encrypted at rest; a member assignment does not own credentials. Do not return secrets to the client. Support credential validation, connection health, expiry, reauthorization, disconnection, permission checks, webhook verification, and persisted tutorial state/version for manual setup flows. Facebook, Instagram, and WhatsApp manual token configuration may be an initial path, while their product-specific OAuth flows remain distinct and future-ready.
+Organization integration credentials are encrypted at rest; a member assignment does not own credentials. Do not return secrets to the client. Support credential validation, connection health, expiry, reauthorization, disconnection, permission checks, and webhook verification. Facebook and Instagram use Outstand Managed Keys through the shared platform-provider boundary; WhatsApp and other integrations keep their own connection contracts.
 
 ## Publishing engine
 

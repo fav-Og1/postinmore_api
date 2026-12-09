@@ -33,21 +33,21 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
-#   seaweedfs:
-#     image: chrislusf/seaweedfs:4.55
-#     container_name: digital-saturation-seaweedfs
-#     restart: unless-stopped
-#     environment:
-#       AWS_ACCESS_KEY_ID: ${OBJECT_STORAGE_ACCESS_KEY:-local_s3_access_key}
-#       AWS_SECRET_ACCESS_KEY: ${OBJECT_STORAGE_SECRET_KEY:-local_s3_secret_key}
-#     command: ["server", "-s3", "-dir=/data", "-s3.port=8333", "-ip=0.0.0.0"]
-#     ports:
-#       - "${OBJECT_STORAGE_PORT:-8333}:8333"
-#     volumes:
-#       - object_storage_data:/data
+  seaweedfs:
+     image: chrislusf/seaweedfs:4.55
+     container_name: digital-saturation-seaweedfs
+     restart: unless-stopped
+     environment:
+       AWS_ACCESS_KEY_ID: ${OBJECT_STORAGE_ACCESS_KEY:-local_s3_access_key}
+       AWS_SECRET_ACCESS_KEY: ${OBJECT_STORAGE_SECRET_KEY:-local_s3_secret_key}
+     command: ["server", "-s3", "-dir=/data", "-s3.port=8333", "-ip=0.0.0.0"]
+     ports:
+       - "${OBJECT_STORAGE_PORT:-8333}:8333"
+     volumes:
+       - object_storage_data:/data
 
 volumes:
   postgres_data:
   redis_data:
-  # object_storage_data:
+  object_storage_data:
 

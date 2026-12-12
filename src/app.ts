@@ -127,6 +127,13 @@ export async function createApp(): Promise<FastifyInstance> {
     },
   }, async () => ({ status: "ok" }));
 
+  app.get("/health/cron", async (_request, reply) => {
+  return reply
+    .code(204)
+    .header("Cache-Control", "no-store")
+    .send();
+});
+
   app.get("/health/ready", {
     schema: {
       tags: ["health"],

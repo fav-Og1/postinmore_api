@@ -87,7 +87,7 @@ export class PaystackClient {
     amount: number;
     currency: "USD" | "NGN";
     reference: string;
-    plan: string;
+    plan?: string;
     callbackUrl: string;
   }) {
     return this.request<unknown>("POST", "/transaction/initialize", {
@@ -95,7 +95,7 @@ export class PaystackClient {
       amount: input.amount,
       currency: input.currency,
       reference: input.reference,
-      plan: input.plan,
+      ...(input.plan ? { plan: input.plan } : {}),
       callback_url: input.callbackUrl,
     }).then((data) => {
       if (

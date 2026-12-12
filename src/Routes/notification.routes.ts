@@ -4,7 +4,7 @@ import { requireIdentity } from "../Middlewares/authenticate.js";
 import { getOrganizationId, requireOrganizationMember } from "../Middlewares/organization-context.js";
 import { AppError } from "../Utils/errors.js";
 import { allowedHttpOriginSet } from "../config/http-origins.js";
-import { addNotificationSocket, getNotificationSettings, listNotifications, markAllNotificationsRead, markNotificationRead, startNotificationStream, stopNotificationStream, updateNotificationSettings } from "../modules/notifications/notification.service.js";
+import { addNotificationSocket, deleteAllNotifications, deleteNotification, getNotificationSettings, listNotifications, markAllNotificationsRead, markAllNotificationsUnread, markNotificationRead, markNotificationUnread, startNotificationStream, stopNotificationStream, updateNotificationSettings } from "../modules/notifications/notification.service.js";
 
 const headers = { type: "object", required: ["x-organization-id"], properties: { "x-organization-id": { type: "string", format: "uuid" } } };
 const settingsSchema = z.object({ contentScheduled: z.boolean(), approvalNeeded: z.boolean(), approvalDecisions: z.boolean(), publishSuccess: z.boolean(), publishFailure: z.boolean() }).strict();
@@ -43,6 +43,28 @@ export const notificationRoutes: FastifyPluginAsync = async (app) => {
     const identity = await requireIdentity(request);
     const organizationId = getOrganizationId(request);
     return reply.send(await markAllNotificationsRead(identity.userId, organizationId));
+  });
+  app.post("/unread-all", { schema: { tags: ["notifications"], summary: "Mark all notifications as unread", headers } }, async (request, reply) => {
+    const identity = await requireIdentity(request);
+    const organizationId = getOrganizationId(request);
+    return reply.send(await markAllNotificationsUnread(identity.userId, organizationId));
+  });
+  app.delete("/", { schema: { tags: ["notifications"], summary: "Delete all notifications for the current user", headers } }, async (request, reply) => {
+    const identity = await requireIdentity(request);
+    const organizationId = getOrganizationId(request);
+    return reply.send(await deleteAllNotifications(identity.userId, organizationId));
+  });
+  app.post("/:id/unread", { schema: { tags: ["notifications"], summary: "Mark a notification as unread", headers, params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } } }, async (request, reply) => {
+    const params = z.object({ id: z.string().uuid() }).parse(request.params);
+    const identity = await requireIdentity(request);
+    const organizationId = getOrganizationId(request);
+    return reply.send(await markNotificationUnread(identity.userId, organizationId, params.id));
+  });
+  app.delete("/:id", { schema: { tags: ["notifications"], summary: "Delete a notification", headers, params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } } }, async (request, reply) => {
+    const params = z.object({ id: z.string().uuid() }).parse(request.params);
+    const identity = await requireIdentity(request);
+    const organizationId = getOrganizationId(request);
+    return reply.send(await deleteNotification(identity.userId, organizationId, params.id));
   });
 
   app.get("/ws", { websocket: true, schema: { tags: ["notifications"], summary: "Stream notification.created events for the authenticated user", querystring: { type: "object", required: ["organizationId"], properties: { organizationId: { type: "string", format: "uuid" } } } } }, (socket, request) => {

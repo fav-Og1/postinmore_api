@@ -11,6 +11,8 @@ export interface ProviderPublishInput {
   text: string;
   media: StoredMediaForPublish[];
   externalMediaId?: string;
+  persistExternalMediaId?: (externalMediaId: string) => Promise<void>;
+  beforeBillableOperation?: () => Promise<void>;
 }
 
 export interface ProviderPublishResult {

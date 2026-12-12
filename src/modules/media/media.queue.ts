@@ -19,7 +19,7 @@ export const mediaQueue = new Queue<MediaJob>(queueName, {
 });
 
 export async function enqueueMediaProcessing(assetId: string, organizationId: string) {
-  await mediaQueue.add("process", { assetId, organizationId }, { jobId: `process-${assetId}` });
+  await mediaQueue.add("process", { assetId, organizationId });
 }
 
 export async function enqueueMediaDeletion(assetId: string, organizationId: string) {
@@ -46,7 +46,15 @@ export async function startMediaWorker() {
     }
   }, { connection: connection(), concurrency: 2 });
   worker.on("failed", (job, error) => {
-    console.error("Media job failed", { assetId: job?.data.assetId, code: error.name });
+    const prismaCode = "code" in error ? String(error.code) : undefined;
+    console.error("Media job failed", {
+      jobName: job?.name ?? null,
+      jobId: job?.id ?? null,
+      assetId: job?.data.assetId ?? null,
+      code: error.name,
+      ...(prismaCode ? { prismaCode } : {}),
+      message: error.message,
+    });
   });
   return worker;
 }

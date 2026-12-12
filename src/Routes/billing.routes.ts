@@ -7,6 +7,10 @@ import {
   cancelSubscriptionController,
   billingHistoryController,
   verifyCheckoutController,
+  xPostBillingController,
+  initializeXPostCheckoutController,
+  verifyXPostCheckoutController,
+  xPostBillingHistoryController,
 } from "../Controllers/billing.controller.js";
 
 const organizationHeader = {
@@ -16,6 +20,11 @@ const organizationHeader = {
 };
 
 export const billingRoutes: FastifyPluginAsync = async (app) => {
+  app.get("/x/pricing", { schema: { tags: ["billing"], summary: "Get X post prices, NGN conversion and prepaid balance", headers: organizationHeader } }, xPostBillingController);
+  app.get("/x/history", { schema: { tags: ["billing"], summary: "Get X post credit purchases and usage", headers: organizationHeader, querystring: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 100, default: 50 } } } } }, xPostBillingHistoryController);
+  app.post("/x/checkout", { schema: { tags: ["billing"], summary: "Prepay for X post credits through Paystack", headers: organizationHeader, body: { type: "object", additionalProperties: false, required: ["quantity", "billingEmail"], properties: { quantity: { type: "integer", minimum: 1, maximum: 1000 }, billingEmail: { type: "string", format: "email", maxLength: 320 } } } } }, initializeXPostCheckoutController);
+  app.get("/x/checkout/:reference/status", { schema: { tags: ["billing"], summary: "Verify an X post credit payment", headers: organizationHeader, params: { type: "object", required: ["reference"], properties: { reference: { type: "string", minLength: 1, maxLength: 128 } } } } }, verifyXPostCheckoutController);
+
   app.get("/plans", {
     schema: { tags: ["billing"], summary: "List active subscription plans and checkout availability" },
   }, listBillingPlansController);

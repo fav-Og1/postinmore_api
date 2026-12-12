@@ -17,6 +17,10 @@ export function hasPermission(
   if (grant.membershipRole === "OWNER") return grant.isOrganizationOwner;
   if (grant.membershipRole === "ADMIN") return true;
 
+  // Active members can work with their own content by default. Organization-wide
+  // visibility and publishing controls still require explicit grants.
+  if (grant.membershipRole === "MEMBER" && (permission === "CREATE_CONTENT" || permission === "VIEW_CONTENT")) return true;
+
   if (grant.permissions.some((item) => item.permission === permission && (item.category === "GLOBAL" || item.category === category))) {
     return true;
   }

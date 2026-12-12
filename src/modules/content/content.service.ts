@@ -5,7 +5,8 @@ import { AppError } from "../../Utils/errors.js";
 import { hasPermission } from "../organizations/access-policy.js";
 import { evaluateEntitlements } from "../billing/billing.service.js";
 import { requireOrganizationMember } from "../../Middlewares/organization-context.js";
-import { createUserNotifications } from "../notifications/notification.service.js";
+import { createUserNotifications, publishRealtimeEvent } from "../notifications/notification.service.js";
+import { storageProvider } from "../media/storage.js";
 
 function formatBody(body: string) {
   // Store a small normalized document shape for previews and later adapter formatting.
@@ -123,6 +124,7 @@ export async function editContent(
     await tx.publishingJob.updateMany({ where: { organizationId, contentId, status: { in: ["PENDING", "SCHEDULED"] } }, data: { status: "CANCELLED", completedAt: new Date(), errorCode: "CONTENT_VERSION_CHANGED" } });
     await tx.auditLog.create({ data: { organizationId, actorUserId: userId, action: "CONTENT_VERSION_CREATED", resourceType: "Content", resourceId: contentId, metadata: { version: nextVersion } } });
   }, { isolationLevel: "Serializable" });
+  await publishRealtimeEvent(organizationId, "content.status.changed", { contentId, status: "DRAFT", version: nextVersion });
   return getContent(userId, organizationId, contentId);
 }
 
@@ -235,7 +237,9 @@ export async function createContentDraft(
     return content;
   });
   try {
-    return await create();
+    const content = await create();
+    await publishRealtimeEvent(organizationId, "content.status.changed", { contentId: content.id, status: content.status, version: content.currentVersion });
+    return content;
   } catch (error) {
     if (input.commitKey && error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
       const existing = await prisma.content.findFirst({ where: { organizationId, createdById: userId, commitKey: input.commitKey }, select: { id: true, commitAction: true } });
@@ -295,20 +299,78 @@ export async function commitContentAction(
 
 export type ContentListView = "library" | "calendar" | "approvals" | "scheduled" | "publishing-history";
 
+type LibraryContentListItem = {
+  id: string; title: string | null; status: ContentStatus; createdAt: Date; updatedAt: Date; scheduledAt: Date | null; publishedAt: Date | null;
+  createdBy: { id: string; displayName: string };
+  destinations: Array<{ platformAccountId: string; platformAccount: { id: string; platform: string; displayName: string } }>;
+  media: Array<{ id: string; mediaAssetId: string; position: number; mediaAsset: { mimeType: string; variants: Array<{ storageBucket: string; storageKey: string }> } }>;
+  publishingJobs: Array<{ id: string; platformAccountId: string; status: string; externalPostUrl: string | null; linkStatus: string; updatedAt: Date }>;
+};
+
+function exposeDestinationPostUrls<T extends {
+  destinations: Array<{ platformAccountId: string }>;
+  publishingJobs: Array<{ platformAccountId: string; status: string; externalPostUrl: string | null; publishedAt: Date | null; createdAt: Date; linkStatus: string }>;
+}>(content: T) {
+  return {
+    ...content,
+    destinations: content.destinations.map((destination) => {
+      const jobs = content.publishingJobs.filter((job) => job.platformAccountId === destination.platformAccountId);
+      const latestPublished = jobs.filter((job) => job.status === "PUBLISHED").sort((a, b) => (b.publishedAt?.getTime() ?? 0) - (a.publishedAt?.getTime() ?? 0))[0];
+      const latest = jobs.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+      return {
+        ...destination,
+        latestPublishedPostUrl: latestPublished?.externalPostUrl ?? null,
+        publicationLinkStatus: latest?.linkStatus ?? null,
+      };
+    }),
+  };
+}
+
+async function exposeMediaThumbnailUrls<T extends {
+  media: Array<{ mediaAsset: { variants: Array<{ storageBucket: string; storageKey: string }> } }>;
+}>(content: T) {
+  return {
+    ...content,
+    media: await Promise.all(content.media.map(async (item) => {
+      const { variants, ...safeMediaAsset } = item.mediaAsset;
+      const thumbnail = variants[0];
+      return {
+        ...item,
+        mediaAsset: {
+          ...safeMediaAsset,
+          thumbnailUrl: thumbnail
+            ? await storageProvider.createAccessUrl(thumbnail.storageBucket, thumbnail.storageKey, 900)
+            : null,
+        },
+      };
+    })),
+  };
+}
+
+async function exposeContentUrls<T extends {
+  destinations: Array<{ platformAccountId: string }>;
+  publishingJobs: Array<{ platformAccountId: string; status: string; externalPostUrl: string | null; publishedAt: Date | null; createdAt: Date; linkStatus: string }>;
+  media: Array<{ mediaAsset: { variants: Array<{ storageBucket: string; storageKey: string }> } }>;
+}>(content: T) {
+  return exposeDestinationPostUrls(await exposeMediaThumbnailUrls(content));
+}
+
 export async function listContent(
   userId: string,
   organizationId: string,
   options: { cursor?: string; limit: number; view: ContentListView; status?: ContentStatus; from?: Date; toExclusive?: Date },
 ) {
+  const member = await requireOrganizationMember(userId, organizationId);
+  const grants = await prisma.membership.findUnique({ where: { organizationId_userId: { organizationId, userId } }, include: { permissions: true, categoryRoles: true } });
+  const canViewOrganization = member.role === "OWNER" || member.role === "ADMIN" || Boolean(grants?.permissions.some((item) => item.permission === "VIEW_CONTENT" && (item.category === "GLOBAL" || item.category === "SOCIAL"))) || Boolean(grants?.categoryRoles.some((item) => item.role === "ADMIN" && (item.category === "GLOBAL" || item.category === "SOCIAL")));
   let canReviewApprovals = false;
   if (options.view === "approvals") {
-    const member = await requireOrganizationMember(userId, organizationId);
-    const grants = await prisma.membership.findUnique({ where: { id: member.id }, include: { permissions: true, categoryRoles: true } });
     canReviewApprovals = Boolean(grants && hasPermission({ membershipRole: member.role, isOrganizationOwner: member.organization.ownerUserId === userId, permissions: grants.permissions, categoryRoles: grants.categoryRoles }, "APPROVE_CONTENT", "SOCIAL"));
   } else {
     await requireContentAccess(userId, organizationId, "VIEW_CONTENT");
   }
-  const where: Prisma.ContentWhereInput = { organizationId };
+  const personalScope: Prisma.ContentWhereInput = canViewOrganization ? {} : { createdById: userId };
+  const where: Prisma.ContentWhereInput = { organizationId, ...personalScope };
   if (options.status) where.status = options.status;
   if (options.view === "approvals") where.approvals = { some: { status: "PENDING", ...(canReviewApprovals ? {} : { submittedById: userId }) } };
   if (options.view === "scheduled") where.publishingJobs = { some: { status: { in: ["PENDING", "SCHEDULED", "PROCESSING", "AWAITING_CONFIRMATION"] } } };
@@ -332,32 +394,87 @@ export async function listContent(
     ] } };
   }
   const [rows, total, grouped, pendingApproval, scheduled, publishedJobs, failedJobs, manualJobs] = await Promise.all([
-    prisma.content.findMany({
-    where,
-    ...(options.cursor ? { skip: 1, cursor: { id: options.cursor } } : {}),
-    take: options.limit + 1,
-    orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
-    include: {
-      destinations: { include: { platformAccount: { select: { id: true, platform: true, displayName: true } } } },
-      media: { orderBy: { position: "asc" }, include: { mediaAsset: { select: { id: true, originalFilename: true, mimeType: true, status: true, width: true, height: true, durationSeconds: true } } } },
-      publishingJobs: { orderBy: [{ scheduledAt: "asc" }, { createdAt: "desc" }], include: { platformAccount: { select: { id: true, platform: true, displayName: true } } } },
-      approvals: { orderBy: { submittedAt: "desc" }, take: 1, select: { id: true, status: true, submittedAt: true, decidedAt: true, decisionComment: true } },
-    },
-    }),
+    options.view === "library"
+      ? prisma.content.findMany({
+        where,
+        ...(options.cursor ? { skip: 1, cursor: { id: options.cursor } } : {}),
+        take: options.limit + 1,
+        orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+        select: {
+          id: true, title: true, status: true, createdAt: true, updatedAt: true, scheduledAt: true, publishedAt: true,
+          createdBy: { select: { id: true, displayName: true } },
+          destinations: { select: { platformAccountId: true, platformAccount: { select: { id: true, platform: true, displayName: true } } } },
+          media: { orderBy: { position: "asc" }, select: { id: true, mediaAssetId: true, position: true, mediaAsset: { select: { id: true, mimeType: true, variants: { where: { variantType: "THUMBNAIL" }, take: 1, select: { storageBucket: true, storageKey: true } } } } } },
+          publishingJobs: { orderBy: [{ scheduledAt: "asc" }, { createdAt: "desc" }], select: { id: true, platformAccountId: true, status: true, externalPostId: true, externalPostUrl: true, errorCode: true, errorMessage: true, linkStatus: true, updatedAt: true } },
+        },
+      })
+      : prisma.content.findMany({
+        where,
+        ...(options.cursor ? { skip: 1, cursor: { id: options.cursor } } : {}),
+        take: options.limit + 1,
+        orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+        include: {
+          destinations: { include: { platformAccount: { select: { id: true, platform: true, displayName: true } } } },
+          media: { orderBy: { position: "asc" }, include: { mediaAsset: { select: { id: true, originalFilename: true, mimeType: true, status: true, processingStatus: true, processingError: true, width: true, height: true, durationSeconds: true, variants: { where: { variantType: "THUMBNAIL" }, take: 1, select: { storageBucket: true, storageKey: true } } } } } },
+          publishingJobs: { orderBy: [{ scheduledAt: "asc" }, { createdAt: "desc" }], include: { platformAccount: { select: { id: true, platform: true, displayName: true } } } },
+          approvals: { orderBy: { submittedAt: "desc" }, take: 1, select: { id: true, status: true, submittedAt: true, decidedAt: true, decisionComment: true } },
+        },
+      }),
     prisma.content.count({ where }),
-    options.view === "approvals" ? Promise.resolve([] as Array<{ status: ContentStatus; _count: { _all: number } }>) : prisma.content.groupBy({ by: ["status"], where: { organizationId }, _count: { _all: true } }),
-    options.view === "approvals" ? Promise.resolve(0) : prisma.contentApproval.count({ where: { organizationId, status: "PENDING" } }),
-    options.view === "approvals" ? Promise.resolve(0) : prisma.publishingJob.count({ where: { organizationId, status: { in: ["PENDING", "SCHEDULED", "PROCESSING", "AWAITING_CONFIRMATION"] } } }),
-    options.view === "approvals" ? Promise.resolve(0) : prisma.publishingJob.count({ where: { organizationId, status: "PUBLISHED" } }),
-    options.view === "approvals" ? Promise.resolve(0) : prisma.publishingJob.count({ where: { organizationId, status: "FAILED" } }),
-    options.view === "approvals" ? Promise.resolve(0) : prisma.publishingJob.count({ where: { organizationId, status: "REQUIRES_MANUAL_ACTION" } }),
+    options.view === "approvals" ? Promise.resolve([] as Array<{ status: ContentStatus; _count: { _all: number } }>) : prisma.content.groupBy({ by: ["status"], where: { organizationId, ...personalScope }, _count: { _all: true } }),
+    options.view === "approvals" ? Promise.resolve(0) : prisma.contentApproval.count({ where: { organizationId, ...(canViewOrganization ? {} : { submittedById: userId }), status: "PENDING" } }),
+    options.view === "approvals" ? Promise.resolve(0) : prisma.publishingJob.count({ where: { organizationId, ...(canViewOrganization ? {} : { requestedById: userId }), status: { in: ["PENDING", "SCHEDULED", "PROCESSING", "AWAITING_CONFIRMATION"] } } }),
+    options.view === "approvals" ? Promise.resolve(0) : prisma.publishingJob.count({ where: { organizationId, ...(canViewOrganization ? {} : { requestedById: userId }), status: "PUBLISHED" } }),
+    options.view === "approvals" ? Promise.resolve(0) : prisma.publishingJob.count({ where: { organizationId, ...(canViewOrganization ? {} : { requestedById: userId }), status: "FAILED" } }),
+    options.view === "approvals" ? Promise.resolve(0) : prisma.publishingJob.count({ where: { organizationId, ...(canViewOrganization ? {} : { requestedById: userId }), status: "REQUIRES_MANUAL_ACTION" } }),
   ]);
   const hasMore = rows.length > options.limit;
   const items = rows.slice(0, options.limit);
   const counts = Object.fromEntries(grouped.map((row) => [row.status, row._count._all]));
+  const responseItems = options.view === "library"
+    ? await Promise.all((items as unknown as LibraryContentListItem[]).map(async (item) => {
+      const media = await Promise.all(item.media.map(async (attachment) => {
+        const thumbnail = attachment.mediaAsset.variants[0];
+        return {
+          id: attachment.id,
+          mediaAssetId: attachment.mediaAssetId,
+          position: attachment.position,
+          mimeType: attachment.mediaAsset.mimeType,
+          thumbnailUrl: thumbnail ? await storageProvider.createAccessUrl(thumbnail.storageBucket, thumbnail.storageKey, 900) : null,
+        };
+      }));
+      const destinations = item.destinations.map((destination) => {
+        const jobs = item.publishingJobs.filter((job) => job.platformAccountId === destination.platformAccountId);
+        const latestPublished = jobs.filter((job) => job.status === "PUBLISHED").sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0];
+        const latest = jobs.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0];
+        return {
+          platformAccountId: destination.platformAccountId,
+          platform: destination.platformAccount.platform,
+          displayName: destination.platformAccount.displayName,
+          postUrl: latest?.externalPostUrl ?? null,
+          latestPublishedPostUrl: latestPublished?.externalPostUrl ?? null,
+          publicationLinkStatus: latest?.linkStatus ?? null,
+        };
+      });
+      return {
+        id: item.id,
+        title: item.title,
+        status: item.status,
+        createdAt: item.createdAt,
+        updatedAt: item.updatedAt,
+        scheduledAt: item.scheduledAt,
+        publishedAt: item.publishedAt,
+        createdBy: item.createdBy,
+        thumbnailUrl: media.find((attachment) => attachment.thumbnailUrl)?.thumbnailUrl ?? null,
+        media,
+        destinations,
+        publishingJobs: item.publishingJobs.map(({ id, platformAccountId, status }) => ({ id, platformAccountId, status })),
+      };
+    }))
+    : await Promise.all(items.map((item) => exposeContentUrls(item as never)));
   return {
     view: options.view,
-    items,
+    items: responseItems,
     nextCursor: hasMore ? items.at(-1)?.id ?? null : null,
     total,
     page: { limit: options.limit, total, nextCursor: hasMore ? items.at(-1)?.id ?? null : null },
@@ -376,19 +493,19 @@ export async function listContent(
 export async function getContent(userId: string, organizationId: string, contentId: string) {
   const member = await requireOrganizationMember(userId, organizationId);
   const grants = await prisma.membership.findUnique({ where: { id: member.id }, include: { permissions: true, categoryRoles: true } });
-  const canViewAll = Boolean(grants && hasPermission({ membershipRole: member.role, isOrganizationOwner: member.organization.ownerUserId === userId, permissions: grants.permissions, categoryRoles: grants.categoryRoles }, "VIEW_CONTENT", "SOCIAL"));
+  const canViewAll = member.role === "OWNER" || member.role === "ADMIN" || Boolean(grants?.permissions.some((item) => item.permission === "VIEW_CONTENT" && (item.category === "GLOBAL" || item.category === "SOCIAL"))) || Boolean(grants?.categoryRoles.some((item) => item.role === "ADMIN" && (item.category === "GLOBAL" || item.category === "SOCIAL")));
   const content = await prisma.content.findFirst({
     where: { id: contentId, organizationId, ...(!canViewAll ? { OR: [{ createdById: userId }, { approvals: { some: { submittedById: userId } } }] } : {}) },
     include: {
       destinations: { include: { platformAccount: { select: { id: true, platform: true, displayName: true } } } },
-      media: { orderBy: { position: "asc" }, include: { mediaAsset: { select: { id: true, originalFilename: true, mimeType: true, status: true, width: true, height: true, durationSeconds: true } } } },
+      media: { orderBy: { position: "asc" }, include: { mediaAsset: { select: { id: true, originalFilename: true, mimeType: true, status: true, processingStatus: true, processingError: true, width: true, height: true, durationSeconds: true, variants: { where: { variantType: "THUMBNAIL" }, take: 1, select: { storageBucket: true, storageKey: true } } } } } },
       versions: { orderBy: { version: "desc" } },
       publishingJobs: { orderBy: { createdAt: "desc" } },
       approvals: { include: { decisions: { orderBy: { createdAt: "desc" } } }, orderBy: { submittedAt: "desc" } },
     },
   });
   if (!content) throw new AppError(404, "CONTENT_NOT_FOUND", "The content item was not found");
-  return content;
+  return exposeContentUrls(content);
 }
 
 type ApprovalRule = { submitterMembershipIds: string[]; categories: string[]; platformAccountIds: string[]; required: boolean; reviewerMembershipIds: string[] };
@@ -469,6 +586,7 @@ export async function submitContentForApproval(userId: string, organizationId: s
       await tx.content.update({ where: { id: contentId }, data: { status: "APPROVED", approvedVersion: content.currentVersion } });
       await tx.auditLog.create({ data: { organizationId, actorUserId: userId, action: "CONTENT_APPROVED_NO_REVIEW_REQUIRED", resourceType: "Content", resourceId: contentId, metadata: { version: content.currentVersion } } });
     });
+    await publishRealtimeEvent(organizationId, "content.status.changed", { contentId, status: "APPROVED", version: content.currentVersion });
     return { status: "APPROVED", approvedVersion: content.currentVersion };
   }
 
@@ -493,6 +611,8 @@ export async function submitContentForApproval(userId: string, organizationId: s
     resourceId: contentId,
     data: { contentId, approvalId: approval.id, version: content.currentVersion },
   });
+  await publishRealtimeEvent(organizationId, "content.status.changed", { contentId, status: "AWAITING_REVIEW", approvalId: approval.id, version: content.currentVersion });
+  await publishRealtimeEvent(organizationId, "approval.status.changed", { contentId, approvalId: approval.id, status: "PENDING", version: content.currentVersion });
   return { status: "AWAITING_REVIEW", approvalId: approval.id, version: content.currentVersion };
 }
 
@@ -552,6 +672,8 @@ export async function decideContentApproval(
     resourceId: contentId,
     data: { contentId, decision, version: exactVersion.version },
   });
+  await publishRealtimeEvent(organizationId, "approval.status.changed", { contentId, approvalId: approval.id, status: decision, version: exactVersion.version, decidedAt: now.toISOString() });
+  await publishRealtimeEvent(organizationId, "content.status.changed", { contentId, status: decision === "APPROVED" ? "APPROVED" : "DRAFT" });
   const publishing = decision === "APPROVED" && approval.content.scheduledAt
     ? await (await import("../publishing/publishing.service.js")).scheduleContent(approval.submittedById, organizationId, contentId, approval.content.scheduledAt, `approval:${approval.id}`)
     : undefined;

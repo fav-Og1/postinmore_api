@@ -105,6 +105,7 @@ const envSchema = z.object({
   PLATFORM_CREDENTIAL_ENCRYPTION_KEY: z.string().default(""),
   BILLING_DEFAULT_CURRENCY: z.enum(["USD", "NGN"]).default("NGN"),
   BILLING_GRACE_PERIOD_DAYS: z.coerce.number().int().min(0).max(365).default(7),
+  X_API_USD_NGN_RATE: z.coerce.number().min(1).max(1_000_000).default(1394.79),
   COOKIE_SECRET: z.string().min(32).default("development-cookie-secret-change-me-32"),
   COOKIE_DOMAIN: z.string().optional().default(""),
   COOKIE_SECURE: z.string().optional().default(""),

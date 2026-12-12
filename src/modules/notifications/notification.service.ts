@@ -7,7 +7,9 @@ import { AppError } from "../../Utils/errors.js";
 import type { NotificationType } from "../../generated/prisma/client.js";
 
 const stream = "notifications:events";
+const domainStream = "realtime:events";
 const sockets = new Map<string, Set<WebSocket>>();
+const organizationSockets = new Map<string, Set<WebSocket>>();
 let subscriber: Redis | undefined;
 let startPromise: Promise<void> | undefined;
 const key = (organizationId: string, userId: string) => `${organizationId}:${userId}`;
@@ -17,16 +19,17 @@ export async function startNotificationStream() {
   startPromise = (async () => {
     subscriber = redis.duplicate();
     subscriber.on("message", (channel, raw) => {
-      if (channel !== stream) return;
+      if (channel !== stream && channel !== domainStream) return;
       try {
-        const event = JSON.parse(raw) as { organizationId: string; userId: string; notification: unknown };
-        for (const socket of sockets.get(key(event.organizationId, event.userId)) ?? []) {
-          if (socket.readyState === 1) socket.send(JSON.stringify({ type: "notification.created", data: event.notification }));
+        const event = JSON.parse(raw) as { organizationId: string; userId?: string; type: string; data: unknown };
+        const recipients = event.userId ? sockets.get(key(event.organizationId, event.userId)) ?? [] : organizationSockets.get(event.organizationId) ?? [];
+        for (const socket of recipients) {
+          if (socket.readyState === 1) socket.send(JSON.stringify({ type: event.type, data: event.data }));
         }
       } catch { /* Ignore malformed internal pub/sub messages. */ }
     });
     if (subscriber.status === "wait") await subscriber.connect();
-    await subscriber.subscribe(stream);
+    await subscriber.subscribe(stream, domainStream);
   })();
   return startPromise;
 }
@@ -43,11 +46,35 @@ export function addNotificationSocket(organizationId: string, userId: string, so
   const entries = sockets.get(socketKey) ?? new Set<WebSocket>();
   entries.add(socket);
   sockets.set(socketKey, entries);
+  const orgEntries = organizationSockets.get(organizationId) ?? new Set<WebSocket>();
+  orgEntries.add(socket);
+  organizationSockets.set(organizationId, orgEntries);
+  let alive = true;
+  const heartbeat = setInterval(() => {
+    if (!alive) { socket.terminate(); return; }
+    alive = false;
+    socket.ping();
+  }, 30_000);
+  heartbeat.unref();
+  socket.on("pong", () => { alive = true; });
   socket.on("close", () => {
+    clearInterval(heartbeat);
     entries.delete(socket);
     if (!entries.size) sockets.delete(socketKey);
+    orgEntries.delete(socket);
+    if (!orgEntries.size) organizationSockets.delete(organizationId);
   });
   socket.send(JSON.stringify({ type: "connected", data: { organizationId } }));
+}
+
+export async function publishRealtimeEvent(organizationId: string, type: string, data: Record<string, unknown>) {
+  try { await redis.publish(domainStream, JSON.stringify({ organizationId, type, data })); }
+  catch { /* REST snapshots remain the recovery path when realtime delivery is unavailable. */ }
+}
+
+async function publishUserNotificationEvent(organizationId: string, userId: string, type: string, data: Record<string, unknown>) {
+  try { await redis.publish(stream, JSON.stringify({ organizationId, userId, type, data })); }
+  catch { /* Persisted notification state remains available through REST. */ }
 }
 
 const enabledByDefault: Record<NotificationType, keyof NotificationSettings> = {
@@ -96,7 +123,7 @@ export async function createUserNotifications(input: {
       data: (input.data ?? {}) as never,
     } })));
     await Promise.all(created.map(async (notification) => {
-      try { await redis.publish(stream, JSON.stringify({ organizationId: input.organizationId, userId: notification.userId, notification })); }
+      try { await redis.publish(stream, JSON.stringify({ organizationId: input.organizationId, userId: notification.userId, type: "notification.created", data: notification })); }
       catch { /* The persisted notification remains available through REST if realtime delivery is down. */ }
     }));
     return created;
@@ -145,11 +172,45 @@ export async function markNotificationRead(userId: string, organizationId: strin
     const exists = await prisma.notification.count({ where: { id: notificationId, organizationId, userId } });
     if (!exists) throw new AppError(404, "NOTIFICATION_NOT_FOUND", "Notification not found");
   }
-  return { id: notificationId, read: true };
+  const notification = await prisma.notification.findFirst({ where: { id: notificationId, organizationId, userId }, select: { id: true, readAt: true } });
+  await publishUserNotificationEvent(organizationId, userId, "notification.updated", { id: notificationId, read: true, readAt: notification?.readAt ?? null });
+  return { id: notificationId, read: true, readAt: notification?.readAt ?? null };
 }
 
 export async function markAllNotificationsRead(userId: string, organizationId: string) {
   await requireOrganizationMember(userId, organizationId);
   const result = await prisma.notification.updateMany({ where: { organizationId, userId, readAt: null }, data: { readAt: new Date() } });
+  if (result.count) await publishUserNotificationEvent(organizationId, userId, "notifications.read_all", { updatedCount: result.count });
   return { updatedCount: result.count };
+}
+
+export async function markNotificationUnread(userId: string, organizationId: string, notificationId: string) {
+  await requireOrganizationMember(userId, organizationId);
+  const existing = await prisma.notification.findFirst({ where: { id: notificationId, organizationId, userId }, select: { id: true } });
+  if (!existing) throw new AppError(404, "NOTIFICATION_NOT_FOUND", "Notification not found");
+  const result = await prisma.notification.updateMany({ where: { id: notificationId, organizationId, userId, readAt: { not: null } }, data: { readAt: null } });
+  await publishUserNotificationEvent(organizationId, userId, "notification.updated", { id: notificationId, read: false, readAt: null });
+  return { id: notificationId, read: false, updated: result.count > 0 };
+}
+
+export async function markAllNotificationsUnread(userId: string, organizationId: string) {
+  await requireOrganizationMember(userId, organizationId);
+  const result = await prisma.notification.updateMany({ where: { organizationId, userId, readAt: { not: null } }, data: { readAt: null } });
+  if (result.count) await publishUserNotificationEvent(organizationId, userId, "notifications.unread_all", { updatedCount: result.count });
+  return { updatedCount: result.count };
+}
+
+export async function deleteNotification(userId: string, organizationId: string, notificationId: string) {
+  await requireOrganizationMember(userId, organizationId);
+  const result = await prisma.notification.deleteMany({ where: { id: notificationId, organizationId, userId } });
+  if (!result.count) throw new AppError(404, "NOTIFICATION_NOT_FOUND", "Notification not found");
+  await publishUserNotificationEvent(organizationId, userId, "notification.deleted", { id: notificationId });
+  return { id: notificationId, deleted: true };
+}
+
+export async function deleteAllNotifications(userId: string, organizationId: string) {
+  await requireOrganizationMember(userId, organizationId);
+  const result = await prisma.notification.deleteMany({ where: { organizationId, userId } });
+  await publishUserNotificationEvent(organizationId, userId, "notifications.deleted_all", { deletedCount: result.count });
+  return { deletedCount: result.count };
 }

@@ -11,6 +11,7 @@ import { publishingRoutes } from "./publishing.routes.js";
 import { dashboardRoutes } from "./dashboard.routes.js";
 import { notificationRoutes } from "./notification.routes.js";
 import { analyticsRoutes } from "./analytics.routes.js";
+import { brandRoutes } from "./brand.routes.js";
 
 export const v1Routes: FastifyPluginAsync = async (app) => {
   await app.register(authRoutes, { prefix: "/auth" });
@@ -25,6 +26,7 @@ export const v1Routes: FastifyPluginAsync = async (app) => {
   await app.register(dashboardRoutes, { prefix: "/dashboard" });
   await app.register(notificationRoutes, { prefix: "/notifications" });
   await app.register(analyticsRoutes, { prefix: "/analytics" });
+  await app.register(brandRoutes, { prefix: "/brand" });
 
   app.get("/", async () => ({ service: "postinmore-api", version: "v1" }));
 };

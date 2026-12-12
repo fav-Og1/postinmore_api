@@ -13,7 +13,8 @@ import { OutstandMetaAdapter } from "../platforms/outstand.adapter.js";
 import { ProviderOperationError, type PlatformAdapter, type ProviderPublishInput, type ProviderPublishResult } from "../platforms/provider.contract.js";
 import { storageProvider } from "../media/storage.js";
 import { enqueuePublishing } from "./publishing.queue.js";
-import { createUserNotifications } from "../notifications/notification.service.js";
+import { createUserNotifications, publishRealtimeEvent } from "../notifications/notification.service.js";
+import { consumeXPostCredit, releaseXPostCredit, releaseXPostCreditByJob, reserveXPostCredit } from "../billing/x-post-billing.service.js";
 
 const adapters = new Map<string, PlatformAdapter>();
 for (const adapter of socialAdapters) adapters.set(adapter.platform, adapter);
@@ -46,6 +47,7 @@ export async function scheduleContent(userId: string, organizationId: string, co
       const exists = await tx.publishingJob.findFirst({ where: { organizationId, contentId, contentVersionId: version.id, platformAccountId: destination.platformAccountId, status: { in: ["PENDING", "SCHEDULED", "PROCESSING", "AWAITING_CONFIRMATION", "PUBLISHED"] } } });
       if (exists) { created.push(exists); continue; }
       const job = await tx.publishingJob.create({ data: { organizationId, contentId, contentVersionId: version.id, platformAccountId: destination.platformAccountId, requestedById: userId, status: scheduledAt.getTime() <= Date.now() ? "PENDING" : "SCHEDULED", scheduledAt, idempotencyKey: `${idempotencyKey ?? randomUUID()}:${destination.platformAccountId}`, platformResponse: { variantBody: destinationSnapshot.find((v) => v.platformAccountId === destination.platformAccountId)?.variantBody ?? null, mediaAssetIds: content.media.map((m) => m.mediaAssetId) } } });
+      if (destination.platformAccount.platform === "X") await reserveXPostCredit(tx, organizationId, job.id);
       created.push(job);
     }
     await tx.content.update({ where: { id: contentId }, data: { status: scheduledAt.getTime() <= Date.now() ? "PUBLISHING" : "SCHEDULED", scheduledAt } });
@@ -53,14 +55,25 @@ export async function scheduleContent(userId: string, organizationId: string, co
     return created;
   }, { isolationLevel: "Serializable" });
   for (const job of jobs) if (job.status === "PENDING" || job.status === "SCHEDULED") await enqueuePublishing(job.id, job.scheduledAt ?? scheduledAt);
+  await publishRealtimeEvent(organizationId, "content.status.changed", { contentId, status: scheduledAt.getTime() <= Date.now() ? "PUBLISHING" : "SCHEDULED" });
+  for (const job of jobs) await publishRealtimeEvent(organizationId, "publishing.destination.status.changed", { id: job.id, contentId, platformAccountId: job.platformAccountId, status: job.status, scheduledAt: job.scheduledAt });
   if (scheduledAt.getTime() > Date.now()) await createUserNotifications({ organizationId, userIds: [userId], type: "CONTENT_SCHEDULED", title: "Post scheduled", body: `Your post is scheduled for ${scheduledAt.toISOString()}.`, resourceType: "Content", resourceId: contentId, data: { contentId, scheduledAt: scheduledAt.toISOString(), jobIds: jobs.map(({ id }) => id) } });
   return { contentId, scheduledAt, jobs };
 }
 
 export async function cancelPublishingJob(userId: string, organizationId: string, jobId: string) {
   await allowed(userId, organizationId, "DELETE_CONTENT");
-  const changed = await prisma.publishingJob.updateMany({ where: { id: jobId, organizationId, status: { in: ["PENDING", "SCHEDULED"] } }, data: { status: "CANCELLED", completedAt: new Date() } });
-  if (!changed.count) throw new AppError(409, "PUBLISHING_JOB_NOT_CANCELLABLE", "The publishing job has started or is already complete");
+  const changed = await prisma.$transaction(async (tx) => {
+    const job = await tx.publishingJob.findFirst({ where: { id: jobId, organizationId }, select: { id: true, contentId: true, status: true, platformAccount: { select: { platform: true } } } });
+    if (!job) throw new AppError(404, "PUBLISHING_JOB_NOT_FOUND", "The publishing job was not found");
+    if (job.status !== "PENDING" && job.status !== "SCHEDULED") throw new AppError(409, "PUBLISHING_JOB_NOT_CANCELLABLE", "The publishing job has started or is already complete");
+    const result = await tx.publishingJob.updateMany({ where: { id: jobId, organizationId, status: { in: ["PENDING", "SCHEDULED"] } }, data: { status: "CANCELLED", completedAt: new Date() } });
+    if (result.count && job.platformAccount.platform === "X") await releaseXPostCredit(tx, jobId);
+    return { result, contentId: job.contentId };
+  });
+  if (!changed.result.count) throw new AppError(409, "PUBLISHING_JOB_NOT_CANCELLABLE", "The publishing job has started or is already complete");
+  await aggregateContent(changed.contentId, organizationId);
+  await publishRealtimeEvent(organizationId, "publishing.destination.status.changed", { id: jobId, status: "CANCELLED" });
   return { id: jobId, status: "CANCELLED" };
 }
 
@@ -75,27 +88,29 @@ async function execute(jobId: string) {
   if (job.platformAccount.status !== "ACTIVE") {
     await prisma.publishingJob.updateMany({ where: { id: job.id, status: { in: ["PENDING", "SCHEDULED", "AWAITING_CONFIRMATION"] } }, data: { status: "CANCELLED", completedAt: new Date(), errorCode: "PLATFORM_ACCOUNT_DISCONNECTED", errorMessage: "The connected account is unavailable" } });
     await aggregateContent(job.contentId, job.organizationId);
+    await releaseXPostCreditByJob(job.id);
     return;
   }
   if (job.scheduledAt && job.scheduledAt > new Date()) { await enqueuePublishing(job.id, job.scheduledAt); return; }
   const entitlements = await evaluateEntitlements(job.requestedById, job.organizationId);
-  if (!entitlements.social) { await prisma.publishingJob.update({ where: { id: job.id }, data: { status: "REQUIRES_MANUAL_ACTION", errorCode: "SUBSCRIPTION_INACTIVE", errorMessage: "Subscription must be active before publishing", completedAt: new Date() } }); await aggregateContent(job.contentId, job.organizationId); return; }
+  if (!entitlements.social) { await prisma.publishingJob.update({ where: { id: job.id }, data: { status: "REQUIRES_MANUAL_ACTION", errorCode: "SUBSCRIPTION_INACTIVE", errorMessage: "Subscription must be active before publishing", completedAt: new Date() } }); await releaseXPostCreditByJob(job.id); await aggregateContent(job.contentId, job.organizationId); return; }
   const currentContent = await prisma.content.findFirst({ where: { id: job.contentId, organizationId: job.organizationId }, select: { currentVersion: true, approvedVersion: true, status: true } });
   if (!currentContent || currentContent.currentVersion !== job.contentVersion.version || currentContent.approvedVersion !== job.contentVersion.version) {
     await prisma.publishingJob.update({ where: { id: job.id }, data: { status: "CANCELLED", completedAt: new Date(), errorCode: "APPROVAL_OR_VERSION_INVALIDATED", errorMessage: "The approved content version changed before publishing" } });
     await aggregateContent(job.contentId, job.organizationId);
+    await releaseXPostCreditByJob(job.id);
     return;
   }
   const adapter = job.platformAccount.provider === "OUTSTAND"
     ? outstandAdapters.get(job.platformAccount.platform)
     : adapters.get(job.platformAccount.platform);
-  if (!adapter) { await prisma.publishingJob.update({ where: { id: job.id }, data: { status: "REQUIRES_MANUAL_ACTION", errorCode: "PROVIDER_NOT_IMPLEMENTED", errorMessage: "This provider is not ready to publish", completedAt: new Date() } }); await aggregateContent(job.contentId, job.organizationId); return; }
+  if (!adapter) { await prisma.publishingJob.update({ where: { id: job.id }, data: { status: "REQUIRES_MANUAL_ACTION", errorCode: "PROVIDER_NOT_IMPLEMENTED", errorMessage: "This provider is not ready to publish", completedAt: new Date() } }); await releaseXPostCreditByJob(job.id); await aggregateContent(job.contentId, job.organizationId); return; }
   const operationKey = `publishing:${job.id}`;
   const allowanceDate = dayKey();
   let reserved = false;
   if (entitlements.freeDailyPublishingAllowed) {
     const allowance = await reserveFreeAllowance(job.organizationId, operationKey, allowanceDate);
-    if (!allowance.allowed) { await prisma.publishingJob.update({ where: { id: job.id }, data: { status: "REQUIRES_MANUAL_ACTION", errorCode: "FREE_PUBLISHING_LIMIT_REACHED", errorMessage: "The free daily publishing allowance has been used", completedAt: new Date() } }); await aggregateContent(job.contentId, job.organizationId); return; }
+    if (!allowance.allowed) { await prisma.publishingJob.update({ where: { id: job.id }, data: { status: "REQUIRES_MANUAL_ACTION", errorCode: "FREE_PUBLISHING_LIMIT_REACHED", errorMessage: "The free daily publishing allowance has been used", completedAt: new Date() } }); await releaseXPostCreditByJob(job.id); await aggregateContent(job.contentId, job.organizationId); return; }
     reserved = Boolean(allowance.reservationId);
   }
   const claim = await prisma.publishingJob.updateMany({ where: { id: job.id, status: { in: ["PENDING", "SCHEDULED", "AWAITING_CONFIRMATION"] } }, data: { status: "PROCESSING", startedAt: job.startedAt ?? new Date(), attemptCount: { increment: 1 }, lastAttemptAt: new Date() } });
@@ -110,31 +125,83 @@ async function execute(jobId: string) {
     const accessToken = job.platformAccount.provider === "OUTSTAND" ? "" : await getUsableAccessToken(job.platformAccount);
     const externalAccountId = job.platformAccount.provider === "OUTSTAND" ? job.platformAccount.outstandAccountId : job.platformAccount.externalAccountId;
     if (!externalAccountId) throw new ProviderOperationError("PROVIDER_ACCOUNT_ID_MISSING", "The connected account is missing its provider account identifier", false);
-    const input: ProviderPublishInput = { platform: job.platformAccount.platform, provider: job.platformAccount.provider, platformAccountId: job.platformAccountId, externalAccountId, accessToken, text: variantBody, media, ...(job.externalMediaId ? { externalMediaId: job.externalMediaId } : {}), ...(job.providerPostId ? { providerPostId: job.providerPostId } : {}) };
+    const input: ProviderPublishInput = { platform: job.platformAccount.platform, provider: job.platformAccount.provider, platformAccountId: job.platformAccountId, externalAccountId, accessToken, text: variantBody, media, ...(job.platformAccount.platform === "X" ? { beforeBillableOperation: () => consumeXPostCredit(job.id) } : {}), persistExternalMediaId: async (externalMediaId) => {
+      try {
+        const saved = await prisma.publishingJob.updateMany({ where: { id: job.id, status: "PROCESSING" }, data: { externalMediaId } });
+        if (saved.count) return;
+        const latestJob = await prisma.publishingJob.findUnique({ where: { id: job.id }, select: { status: true, externalMediaId: true } });
+        if (latestJob?.externalMediaId === externalMediaId && ["PUBLISHED", "FAILED", "REQUIRES_MANUAL_ACTION"].includes(latestJob.status)) return;
+        throw new Error("Publishing job is no longer processing");
+      } catch {
+        throw new ProviderOperationError("PROVIDER_ID_PERSIST_UNCERTAIN", "The provider accepted the upload but its ID could not be safely saved; do not retry the upload", false, true, { stage: "PERSIST_PROVIDER_ID", externalMediaId });
+      }
+    }, ...(job.externalMediaId ? { externalMediaId: job.externalMediaId } : {}), ...(job.providerPostId ? { providerPostId: job.providerPostId } : {}) };
     const result = job.status === "AWAITING_CONFIRMATION" && adapter.reconcile ? await adapter.reconcile(input) : await adapter.publish(input);
-    await prisma.$transaction(async (tx) => {
+    const resultApplied = await prisma.$transaction(async (tx) => {
       const providerResponse = safeResponse(result.platformResponse);
-      await tx.publishingJob.update({ where: { id: job.id }, data: { status: result.status, externalPostId: result.externalPostId ?? job.externalPostId, providerPostId: result.providerPostId ?? job.providerPostId, externalMediaId: result.externalMediaId ?? job.externalMediaId, externalPostUrl: result.externalPostUrl ?? job.externalPostUrl, linkStatus: result.linkStatus, ...(providerResponse === undefined ? {} : { platformResponse: providerResponse }), nextStatusCheckAt: result.nextStatusCheckAt ?? null, publishedAt: result.status === "PUBLISHED" ? new Date() : null, completedAt: result.status === "PUBLISHED" ? new Date() : null, errorCode: null, errorMessage: null } });
-      await tx.publishingAttempt.update({ where: { id: attempt.id }, data: { status: result.status, completedAt: new Date(), ...(providerResponse === undefined ? {} : { providerResponse }) } });
-      await tx.auditLog.create({ data: { organizationId: job.organizationId, actorUserId: job.requestedById, action: result.status === "PUBLISHED" ? "CONTENT_DESTINATION_PUBLISHED" : "CONTENT_DESTINATION_AWAITING_CONFIRMATION", resourceType: "PublishingJob", resourceId: job.id, metadata: { platform: job.platformAccount.platform, externalPostId: result.externalPostId ?? null } } });
+      const changed = await tx.publishingJob.updateMany({ where: { id: job.id, status: "PROCESSING" }, data: { status: result.status, externalPostId: result.externalPostId ?? job.externalPostId, providerPostId: result.providerPostId ?? job.providerPostId, externalMediaId: result.externalMediaId ?? job.externalMediaId, externalPostUrl: result.externalPostUrl ?? job.externalPostUrl, linkStatus: result.linkStatus, ...(providerResponse === undefined ? {} : { platformResponse: providerResponse }), nextStatusCheckAt: result.nextStatusCheckAt ?? null, publishedAt: result.status === "PUBLISHED" ? new Date() : null, completedAt: result.status === "AWAITING_CONFIRMATION" ? null : new Date(), errorCode: null, errorMessage: null } });
+      if (changed.count) {
+        await tx.publishingAttempt.update({ where: { id: attempt.id }, data: { status: result.status, completedAt: new Date(), ...(providerResponse === undefined ? {} : { providerResponse }) } });
+        await tx.auditLog.create({ data: { organizationId: job.organizationId, actorUserId: job.requestedById, action: result.status === "PUBLISHED" ? "CONTENT_DESTINATION_PUBLISHED" : result.status === "REQUIRES_MANUAL_ACTION" ? "CONTENT_DESTINATION_REQUIRES_ACTION" : "CONTENT_DESTINATION_AWAITING_CONFIRMATION", resourceType: "PublishingJob", resourceId: job.id, metadata: { platform: job.platformAccount.platform, externalPostId: result.externalPostId ?? null } } });
+        return true;
+      }
+      const currentJob = await tx.publishingJob.findUnique({ where: { id: job.id }, select: { status: true } });
+      await tx.publishingAttempt.update({ where: { id: attempt.id }, data: { status: currentJob?.status ?? result.status, completedAt: new Date(), ...(providerResponse === undefined ? {} : { providerResponse }) } });
+      return false;
     });
-    if (result.status === "PUBLISHED" && reserved) await finalizeFreeAllowance(job.organizationId, operationKey, allowanceDate, "SOCIAL_PUBLISH", { jobId: job.id });
-    if (result.status === "PUBLISHED") await createUserNotifications({ organizationId: job.organizationId, userIds: [job.requestedById], type: "PUBLISH_SUCCEEDED", title: "Post published", body: `${job.platformAccount.displayName} published your post successfully.`, resourceType: "PublishingJob", resourceId: job.id, data: { jobId: job.id, contentId: job.contentId, platform: job.platformAccount.platform, externalPostUrl: result.externalPostUrl ?? null } });
-    if (result.status === "AWAITING_CONFIRMATION") await enqueuePublishing(job.id, result.nextStatusCheckAt ?? new Date(Date.now() + 30_000));
+    if (resultApplied && result.status === "PUBLISHED" && reserved) await finalizeFreeAllowance(job.organizationId, operationKey, allowanceDate, "SOCIAL_PUBLISH", { jobId: job.id });
+    if (resultApplied && result.status === "PUBLISHED") await createUserNotifications({ organizationId: job.organizationId, userIds: [job.requestedById], type: "PUBLISH_SUCCEEDED", title: "Post published", body: `${job.platformAccount.displayName} published your post successfully.`, resourceType: "PublishingJob", resourceId: job.id, data: { jobId: job.id, contentId: job.contentId, platform: job.platformAccount.platform, externalPostUrl: result.externalPostUrl ?? null } });
+    if (resultApplied && result.status === "REQUIRES_MANUAL_ACTION") await createUserNotifications({ organizationId: job.organizationId, userIds: [job.requestedById], type: "PUBLISH_REQUIRES_ACTION", title: "Publishing needs attention", body: `${job.platformAccount.displayName} needs a manual action to finish publishing.`, resourceType: "PublishingJob", resourceId: job.id, data: { jobId: job.id, contentId: job.contentId, platform: job.platformAccount.platform } });
+    if (resultApplied && result.status === "AWAITING_CONFIRMATION") await enqueuePublishing(job.id, result.nextStatusCheckAt ?? new Date(Date.now() + 30_000));
   } catch (error) {
-    const providerError = error instanceof ProviderOperationError ? error : new ProviderOperationError("PUBLISHING_INTERNAL_ERROR", "The publishing attempt failed unexpectedly", true);
-    if (reserved && !providerError.uncertain) await releaseFreeAllowance(job.organizationId, operationKey);
+    if (!(error instanceof ProviderOperationError)) {
+      const cause = error instanceof Error ? error : new Error(String(error));
+      // Keep unexpected local/provider failures diagnosable without logging tokens,
+      // signed media URLs, or request bodies.
+      console.error("Unexpected publishing adapter error", {
+        publishingJobId: job.id,
+        platform: job.platformAccount.platform,
+        provider: job.platformAccount.provider,
+        attemptNumber,
+        errorName: cause.name,
+        errorMessage: cause.message,
+        stack: cause.stack,
+      });
+    }
+    const providerError = error instanceof ProviderOperationError ? error : new ProviderOperationError(
+      "PUBLISHING_INTERNAL_ERROR",
+      "The publishing attempt failed unexpectedly",
+      true,
+      false,
+      { stage: "LOCAL_PREPARATION_OR_ADAPTER" },
+    );
     const terminal = !providerError.retryable || attemptNumber >= job.maxAttempts || providerError.uncertain;
-    const status = terminal ? (providerError.uncertain ? "REQUIRES_MANUAL_ACTION" : "FAILED") : "PENDING";
-    await prisma.$transaction(async (tx) => {
-      const providerResponse = providerError.safeResponse ? safeResponse(providerError.safeResponse) : undefined;
-      await tx.publishingJob.update({ where: { id: job.id }, data: { status, errorCode: providerError.code.slice(0, 128), errorMessage: providerError.message.slice(0, 2000), ...(providerResponse === undefined ? {} : { platformResponse: providerResponse }), completedAt: terminal ? new Date() : null } });
-      await tx.publishingAttempt.update({ where: { id: attempt.id }, data: { status, errorCode: providerError.code.slice(0, 128), errorMessage: providerError.message.slice(0, 2000), completedAt: new Date() } });
+    const diagnosticStage = providerError.safeResponse?.stage;
+    const providerConfirmedFailure = providerError.code === "YOUTUBE_PROCESSING_FAILED" || providerError.code === "TIKTOK_PUBLISH_FAILED";
+    const reconciliationError = job.status === "AWAITING_CONFIRMATION" && Boolean(job.externalMediaId || job.providerPostId) && diagnosticStage === "RECONCILIATION";
+    const status = reconciliationError
+      ? providerConfirmedFailure ? "FAILED" : terminal ? "REQUIRES_MANUAL_ACTION" : "AWAITING_CONFIRMATION"
+      : terminal ? (providerError.uncertain ? "REQUIRES_MANUAL_ACTION" : "FAILED") : "PENDING";
+    const errorApplied = await prisma.$transaction(async (tx) => {
+      const diagnostic = providerError.safeResponse ? { ...providerError.safeResponse, publishingJobId: job.id, platform: job.platformAccount.platform } : undefined;
+      const providerResponse = diagnostic ? safeResponse(diagnostic) : undefined;
+      const changed = await tx.publishingJob.updateMany({ where: { id: job.id, status: "PROCESSING" }, data: { status, errorCode: providerError.code.slice(0, 128), errorMessage: providerError.message.slice(0, 2000), ...(providerResponse === undefined ? {} : { platformResponse: providerResponse }), nextStatusCheckAt: status === "AWAITING_CONFIRMATION" ? new Date(Date.now() + Math.min(60_000, 2 ** attemptNumber * 1000)) : null, completedAt: status === "AWAITING_CONFIRMATION" || status === "PENDING" ? null : new Date() } });
+      if (changed.count) {
+        await tx.publishingAttempt.update({ where: { id: attempt.id }, data: { status, errorCode: providerError.code.slice(0, 128), errorMessage: providerError.message.slice(0, 2000), ...(providerResponse === undefined ? {} : { providerResponse }), completedAt: new Date() } });
+        return true;
+      }
+      const currentJob = await tx.publishingJob.findUnique({ where: { id: job.id }, select: { status: true } });
+      await tx.publishingAttempt.update({ where: { id: attempt.id }, data: { status: currentJob?.status ?? status, ...(providerResponse === undefined ? {} : { providerResponse }), completedAt: new Date() } });
+      return false;
     });
-    if (terminal) await createUserNotifications({ organizationId: job.organizationId, userIds: [job.requestedById], type: status === "FAILED" ? "PUBLISH_FAILED" : "PUBLISH_REQUIRES_ACTION", title: status === "FAILED" ? "Publishing failed" : "Publishing needs attention", body: `${job.platformAccount.displayName}: ${providerError.message.slice(0, 850)}`, resourceType: "PublishingJob", resourceId: job.id, data: { jobId: job.id, contentId: job.contentId, platform: job.platformAccount.platform, errorCode: providerError.code } });
-    if (!terminal) await enqueuePublishing(job.id, new Date(Date.now() + Math.min(60_000, 2 ** attemptNumber * 1000)));
+    if (errorApplied && (status === "FAILED" || status === "REQUIRES_MANUAL_ACTION")) await releaseXPostCreditByJob(job.id);
+    if (errorApplied && reserved && !providerError.uncertain && job.status !== "AWAITING_CONFIRMATION") await releaseFreeAllowance(job.organizationId, operationKey);
+    if (errorApplied && (status === "FAILED" || status === "REQUIRES_MANUAL_ACTION")) await createUserNotifications({ organizationId: job.organizationId, userIds: [job.requestedById], type: status === "FAILED" ? "PUBLISH_FAILED" : "PUBLISH_REQUIRES_ACTION", title: status === "FAILED" ? "Publishing failed" : "Publishing needs attention", body: `${job.platformAccount.displayName}: ${providerError.message.slice(0, 850)}`, resourceType: "PublishingJob", resourceId: job.id, data: { jobId: job.id, contentId: job.contentId, platform: job.platformAccount.platform, errorCode: providerError.code } });
+    if (errorApplied && (status === "AWAITING_CONFIRMATION" || status === "PENDING")) await enqueuePublishing(job.id, new Date(Date.now() + Math.min(60_000, 2 ** attemptNumber * 1000)));
   }
   await aggregateContent(job.contentId, job.organizationId);
+  const latest = await prisma.publishingJob.findUnique({ where: { id: job.id }, select: { id: true, contentId: true, platformAccountId: true, status: true, errorCode: true, errorMessage: true, externalPostId: true, externalPostUrl: true, linkStatus: true, nextStatusCheckAt: true, updatedAt: true } });
+  if (latest) await publishRealtimeEvent(job.organizationId, "publishing.destination.status.changed", latest);
 }
 
 async function getUsableAccessToken(account: { id: string; organizationId: string; platform: string; encryptedAccessToken: string | null; encryptedRefreshToken: string | null; tokenExpiresAt: Date | null }) {
@@ -176,13 +243,15 @@ async function aggregateContent(contentId: string, organizationId: string) {
   if (!jobs.length) return;
   const allDone = jobs.every((j) => ["PUBLISHED", "FAILED", "CANCELLED", "REQUIRES_MANUAL_ACTION"].includes(j.status));
   const published = jobs.filter((j) => j.status === "PUBLISHED").length;
-  const status = !allDone ? (jobs.some((j) => ["PROCESSING", "AWAITING_CONFIRMATION"].includes(j.status)) ? "PUBLISHING" : "SCHEDULED") : published === jobs.length ? "PUBLISHED" : published ? "PARTIALLY_PUBLISHED" : "FAILED";
+  const status = !allDone ? (jobs.some((j) => ["PROCESSING", "AWAITING_CONFIRMATION"].includes(j.status)) ? "PUBLISHING" : "SCHEDULED") : published === jobs.length ? "PUBLISHED" : published ? "PARTIALLY_PUBLISHED" : jobs.every((j) => j.status === "CANCELLED") ? "CANCELLED" : "FAILED";
   await prisma.content.update({ where: { id: contentId }, data: { status, ...(published === jobs.length && jobs.every((j) => j.publishedAt) ? { publishedAt: jobs.reduce((latest, j) => j.publishedAt! > latest ? j.publishedAt! : latest, jobs[0]!.publishedAt!) } : {}) } });
+  await publishRealtimeEvent(organizationId, "content.status.changed", { contentId, status });
 }
 
 export async function processPublishingJob(jobId: string) { return execute(jobId); }
 export async function reconcilePublishingJobs() {
-  const jobs = await prisma.publishingJob.findMany({ where: { OR: [{ status: { in: ["PENDING", "SCHEDULED"] }, scheduledAt: { lte: new Date() } }, { status: "PROCESSING", updatedAt: { lt: new Date(Date.now() - 10 * 60_000) } }, { status: "AWAITING_CONFIRMATION", nextStatusCheckAt: { lte: new Date() } }] }, select: { id: true } });
+  const now = new Date();
+  const jobs = await prisma.publishingJob.findMany({ where: { OR: [{ status: { in: ["PENDING", "SCHEDULED"] }, scheduledAt: { lte: now } }, { status: "PROCESSING", updatedAt: { lt: new Date(now.getTime() - 10 * 60_000) } }, { status: "AWAITING_CONFIRMATION", OR: [{ nextStatusCheckAt: null }, { nextStatusCheckAt: { lte: now } }] }] }, select: { id: true } });
   for (const job of jobs) {
     await prisma.publishingJob.updateMany({ where: { id: job.id, status: "PROCESSING" }, data: { status: "PENDING", errorCode: "STALE_PROCESSING_RECOVERED" } });
     await enqueuePublishing(job.id, new Date());

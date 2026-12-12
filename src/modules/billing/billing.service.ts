@@ -19,7 +19,7 @@ type BillingMembership = {
   permissions: AccessGrant["permissions"];
 };
 
-async function requireBillingManager(userId: string, organizationId: string) {
+export async function requireBillingManager(userId: string, organizationId: string) {
   const membership = await prisma.membership.findUnique({
     where: { organizationId_userId: { organizationId, userId } },
     include: {
@@ -686,6 +686,9 @@ export async function processBillingWebhookEvent(eventId: string) {
     const data = recordValue(payload?.data);
     const reference = typeof data?.reference === "string" ? data.reference : null;
     if (webhookEvent.eventType === "charge.success" && reference) {
+      const { processXPostBillingWebhook } = await import("./x-post-billing.service.js");
+      const xPostHandled = await processXPostBillingWebhook(reference);
+      if (!xPostHandled) {
       const payment = await prisma.paymentTransaction.findFirst({
         where: { internalReference: reference },
         select: { organizationId: true, status: true, amountMinor: true, currency: true },
@@ -782,6 +785,7 @@ export async function processBillingWebhookEvent(eventId: string) {
             await processRecurringCharge(subscription.organizationId, subscription.id, reference);
           }
         }
+      }
       }
     }
     if (webhookEvent.eventType === "invoice.payment_failed") {

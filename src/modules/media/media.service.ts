@@ -13,6 +13,7 @@ import { requireOrganizationMember } from "../../Middlewares/organization-contex
 import { hasPermission } from "../organizations/access-policy.js";
 import { storageProvider } from "./storage.js";
 import { enqueueMediaDeletion, enqueueMediaProcessing } from "./media.queue.js";
+import { publishRealtimeEvent } from "../notifications/notification.service.js";
 
 const execFileAsync = promisify(execFile);
 const MAX_MULTIPART_PARTS = 10_000;
@@ -48,7 +49,7 @@ async function requireMediaAccess(userId: string, organizationId: string, permis
 async function canViewOrganizationMedia(userId: string, organizationId: string) {
   const membership = await requireOrganizationMember(userId, organizationId);
   const grants = await prisma.membership.findUnique({ where: { id: membership.id }, include: { permissions: true, categoryRoles: true } });
-  return membership.organization.ownerUserId === userId || membership.role === "ADMIN" || Boolean(grants && hasPermission({ membershipRole: membership.role, isOrganizationOwner: false, permissions: grants.permissions, categoryRoles: grants.categoryRoles }, "VIEW_CONTENT", "SOCIAL"));
+  return membership.organization.ownerUserId === userId || membership.role === "ADMIN" || Boolean(grants?.permissions.some((item) => item.permission === "VIEW_CONTENT" && (item.category === "GLOBAL" || item.category === "SOCIAL"))) || Boolean(grants?.categoryRoles.some((item) => item.role === "ADMIN" && (item.category === "GLOBAL" || item.category === "SOCIAL")));
 }
 
 function cleanFilename(value: string): string {
@@ -180,9 +181,11 @@ export async function completeMediaUpload(
     if (error instanceof AppError) await storageProvider.deleteObjects(asset.storageBucket, [asset.storageKey]).catch(() => undefined);
     throw error;
   }
-  await prisma.mediaAsset.update({ where: { id: asset.id }, data: { status: "UPLOADED", uploadExpiresAt: null, unusedExpiresAt: new Date(Date.now() + env.MEDIA_UNUSED_RETENTION_HOURS * 60 * 60 * 1000), checksum: stored.etag ?? null } });
-  await enqueueMediaProcessing(asset.id, organizationId);
-  return { assetId, status: "UPLOADED", processingStatus: "QUEUED" };
+  await prisma.mediaAsset.update({ where: { id: asset.id }, data: { status: "READY", processingStatus: "QUEUED", uploadExpiresAt: null, unusedExpiresAt: new Date(Date.now() + env.MEDIA_UNUSED_RETENTION_HOURS * 60 * 60 * 1000), checksum: stored.etag ?? null } });
+  await publishRealtimeEvent(organizationId, "media.status.changed", { assetId, status: "READY", processingStatus: "QUEUED" });
+  try { await enqueueMediaProcessing(asset.id, organizationId); }
+  catch (error) { console.error("Could not enqueue media derivatives", { assetId, error: error instanceof Error ? error.name : "UNKNOWN" }); }
+  return { assetId, status: "READY", processingStatus: "QUEUED" };
 }
 
 export async function abortMediaUpload(userId: string, organizationId: string, assetId: string) {
@@ -197,10 +200,12 @@ export async function abortMediaUpload(userId: string, organizationId: string, a
 
 export async function retryMediaProcessing(userId: string, organizationId: string, assetId: string) {
   await requireMediaAccess(userId, organizationId, "CREATE_CONTENT");
-  const asset = await prisma.mediaAsset.findFirst({ where: { id: assetId, organizationId, uploadedById: userId, status: "PROCESSING_FAILED" } });
+  const asset = await prisma.mediaAsset.findFirst({ where: { id: assetId, organizationId, uploadedById: userId, status: "READY", processingStatus: "FAILED" } });
   if (!asset) throw new AppError(404, "RETRYABLE_MEDIA_NOT_FOUND", "No failed media processing task was found");
-  await enqueueMediaProcessing(asset.id, organizationId);
-  return { assetId, status: "PROCESSING_QUEUED" };
+  await prisma.mediaAsset.update({ where: { id: asset.id }, data: { processingStatus: "QUEUED", processingError: null } });
+  try { await enqueueMediaProcessing(asset.id, organizationId); }
+  catch (error) { console.error("Could not enqueue media derivative retry", { assetId, error: error instanceof Error ? error.name : "UNKNOWN" }); }
+  return { assetId, status: "READY", processingStatus: "QUEUED" };
 }
 
 export async function listMedia(userId: string, organizationId: string, options: { query?: string; cursor?: string; limit: number; state?: "unused" | "used" | "processing" | "all" }) {
@@ -212,7 +217,7 @@ export async function listMedia(userId: string, organizationId: string, options:
     : state === "used"
       ? { status: "READY", OR: [{ usedAt: { not: null } }, { content: { some: {} } }] }
       : state === "processing"
-        ? { status: { in: ["PENDING_UPLOAD", "UPLOADED", "PROCESSING", "PROCESSING_FAILED"] } }
+        ? { OR: [{ status: "PENDING_UPLOAD" }, { status: "READY", processingStatus: { in: ["QUEUED", "PROCESSING", "FAILED"] } }] }
         : { status: { not: "DELETED" } };
   const items = await prisma.mediaAsset.findMany({
     where: {
@@ -236,6 +241,7 @@ export async function listMedia(userId: string, organizationId: string, options:
     height: asset.height,
     durationSeconds: asset.durationSeconds,
     status: asset.status,
+    processingStatus: asset.processingStatus,
     lifecycleState: asset.usedAt || asset.content.length ? "USED" : asset.status === "READY" ? "UNUSED" : "PROCESSING",
     unusedExpiresAt: asset.unusedExpiresAt,
     processingError: asset.processingError,
@@ -256,7 +262,7 @@ export async function getMediaDetails(userId: string, organizationId: string, as
     id: asset.id, originalFilename: asset.originalFilename, mimeType: asset.mimeType,
     resourceType: asset.resourceType, fileSize: Number(asset.fileSize), width: asset.width,
     height: asset.height, durationSeconds: asset.durationSeconds, metadata: asset.metadata,
-    status: asset.status, lifecycleState: asset.usedAt || asset.content.length ? "USED" : asset.status === "READY" ? "UNUSED" : "PROCESSING", unusedExpiresAt: asset.unusedExpiresAt, processingError: asset.processingError, createdAt: asset.createdAt,
+    status: asset.status, processingStatus: asset.processingStatus, lifecycleState: asset.usedAt || asset.content.length ? "USED" : asset.status === "READY" ? "UNUSED" : "PROCESSING", unusedExpiresAt: asset.unusedExpiresAt, processingError: asset.processingError, createdAt: asset.createdAt,
     thumbnailUrl: thumbnail ? await storageProvider.createAccessUrl(thumbnail.storageBucket, thumbnail.storageKey, 900) : null,
   };
 }
@@ -277,9 +283,9 @@ export async function requestMediaDeletion(userId: string, organizationId: strin
 }
 
 export async function processMediaAsset(assetId: string, organizationId: string) {
-  const asset = await prisma.mediaAsset.findFirst({ where: { id: assetId, organizationId, status: { in: ["UPLOADED", "PROCESSING_FAILED"] } } });
+  const asset = await prisma.mediaAsset.findFirst({ where: { id: assetId, organizationId, status: "READY", processingStatus: { in: ["QUEUED", "FAILED"] } } });
   if (!asset) return;
-  const claimed = await prisma.mediaAsset.updateMany({ where: { id: asset.id, status: { in: ["UPLOADED", "PROCESSING_FAILED"] } }, data: { status: "PROCESSING", processingError: null } });
+  const claimed = await prisma.mediaAsset.updateMany({ where: { id: asset.id, status: "READY", processingStatus: { in: ["QUEUED", "FAILED"] } }, data: { processingStatus: "PROCESSING", processingError: null } });
   if (!claimed.count) return;
   let tempDir: string | undefined;
   try {
@@ -324,7 +330,7 @@ export async function processMediaAsset(assetId: string, organizationId: string)
     const thumbKey = `thumbnails/${organizationId}/${asset.id}/thumbnail.${thumbType === "image/webp" ? "webp" : "jpg"}`;
     await storageProvider.uploadObject(asset.storageBucket, thumbKey, thumbType, thumbnail);
     const retained = await prisma.$transaction(async (tx) => {
-      const transitioned = await tx.mediaAsset.updateMany({ where: { id: asset.id, organizationId, status: "PROCESSING" }, data: { status: "READY", width, height, durationSeconds, metadata: metadata as Prisma.InputJsonObject, processingError: null } });
+      const transitioned = await tx.mediaAsset.updateMany({ where: { id: asset.id, organizationId, status: "READY", processingStatus: "PROCESSING" }, data: { processingStatus: "READY", width, height, durationSeconds, metadata: metadata as Prisma.InputJsonObject, processingError: null } });
       if (!transitioned.count) return false;
       await tx.mediaVariant.upsert({
         where: { mediaAssetId_variantType: { mediaAssetId: asset.id, variantType: "THUMBNAIL" } },
@@ -333,9 +339,11 @@ export async function processMediaAsset(assetId: string, organizationId: string)
       });
       return true;
     });
+    if (retained) await publishRealtimeEvent(organizationId, "media.status.changed", { assetId, status: "READY", processingStatus: "READY", width, height, durationSeconds });
     if (!retained) await storageProvider.deleteObjects(asset.storageBucket, [thumbKey]);
   } catch (error) {
-    await prisma.mediaAsset.updateMany({ where: { id: asset.id, organizationId, status: "PROCESSING" }, data: { status: "PROCESSING_FAILED", processingError: error instanceof Error ? error.message.slice(0, 1000) : "MEDIA_PROCESSING_FAILED" } });
+    await prisma.mediaAsset.updateMany({ where: { id: asset.id, organizationId, status: "READY", processingStatus: "PROCESSING" }, data: { processingStatus: "FAILED", processingError: error instanceof Error ? error.message.slice(0, 1000) : "MEDIA_PROCESSING_FAILED" } });
+    await publishRealtimeEvent(organizationId, "media.status.changed", { assetId, status: "READY", processingStatus: "FAILED" });
     throw error;
   } finally {
     if (tempDir) await rm(tempDir, { recursive: true, force: true });
@@ -360,8 +368,14 @@ export async function cleanupExpiredMediaUploads() {
     const claimed = await prisma.mediaAsset.updateMany({ where: { id: asset.id, status: "PENDING_UPLOAD", uploadExpiresAt: { lt: now } }, data: { status: "DELETE_PENDING", uploadExpiresAt: null } });
     if (claimed.count) await enqueueMediaDeletion(asset.id, asset.organizationId);
   }
-  const staleProcessingCutoff = new Date(now.getTime() - env.MEDIA_UNUSED_RETENTION_HOURS * 60 * 60 * 1000);
-  const expiredUnusedWhere: Prisma.MediaAssetWhereInput = { status: { in: ["UPLOADED", "PROCESSING", "PROCESSING_FAILED", "READY"] }, usedAt: null, unusedExpiresAt: { lt: now }, content: { none: {} }, OR: [{ status: { not: "PROCESSING" } }, { status: "PROCESSING", updatedAt: { lt: staleProcessingCutoff } }] };
+  const staleProcessingCutoff = new Date(now.getTime() - 60 * 60 * 1000);
+  const staleDerivatives = await prisma.mediaAsset.findMany({ where: { status: "READY", processingStatus: "PROCESSING", updatedAt: { lt: staleProcessingCutoff } }, take: 500, select: { id: true, organizationId: true } });
+  for (const asset of staleDerivatives) {
+    await prisma.mediaAsset.updateMany({ where: { id: asset.id, organizationId: asset.organizationId, status: "READY", processingStatus: "PROCESSING", updatedAt: { lt: staleProcessingCutoff } }, data: { processingStatus: "QUEUED" } });
+  }
+  const queuedDerivatives = await prisma.mediaAsset.findMany({ where: { status: "READY", processingStatus: "QUEUED" }, take: 500, select: { id: true, organizationId: true } });
+  for (const asset of queuedDerivatives) await enqueueMediaProcessing(asset.id, asset.organizationId);
+  const expiredUnusedWhere: Prisma.MediaAssetWhereInput = { status: "READY", usedAt: null, unusedExpiresAt: { lt: now }, content: { none: {} }, OR: [{ processingStatus: { not: "PROCESSING" } }, { processingStatus: "PROCESSING", updatedAt: { lt: staleProcessingCutoff } }] };
   const expiredUnused = await prisma.mediaAsset.findMany({ where: expiredUnusedWhere, take: 500, select: { id: true, organizationId: true } });
   for (const asset of expiredUnused) {
     const claimed = await prisma.$transaction(async (tx) => tx.mediaAsset.updateMany({ where: { ...expiredUnusedWhere, id: asset.id }, data: { status: "DELETE_PENDING" } }), { isolationLevel: "Serializable" });

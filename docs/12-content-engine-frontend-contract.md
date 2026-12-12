@@ -86,12 +86,12 @@ Single PUT: send `{}`. Multipart:
 ] }
 ```
 
-The API independently checks object size and file signature, returns `{ "assetId", "status": "UPLOADED", "processingStatus": "QUEUED" }`, and queues metadata/thumbnail processing. Refresh media detail/list until status is `READY`; draft creation only accepts `READY` assets. Configure object-storage browser CORS to allow PUT and expose `ETag` for multipart completion.
+The API independently checks object size and file signature. Once verified, it returns `{ "assetId", "status": "READY", "processingStatus": "QUEUED" }` and queues metadata/thumbnail generation as background work. `status: READY` means the original is verified and attachable; `processingStatus` reports derivative work (`QUEUED`, `PROCESSING`, `READY`, or `FAILED`). Poll `GET /media/:assetId` for this asset directly. The composer may call the chosen content action as soon as `status` is `READY`; it does not need to wait for thumbnails. Configure object-storage browser CORS to allow PUT and expose `ETag` for multipart completion.
 
 ### Supporting media routes
 
-- `GET /media?state=unused|used|processing|all&q=<filename>&cursor=<uuid>&limit=25` — `{ items, nextCursor }`; `state` defaults to `unused`, and thumbnail URLs expire after 15 minutes. Items include `lifecycleState`, `status`, `processingError`, and `unusedExpiresAt`. Members see their own uploads; owners/admins and members with `VIEW_CONTENT` can see organization media. `unused` contains READY assets without content references; `used` contains READY assets that have been attached; `processing` includes pending, uploaded, processing, and failed items; `all` includes every non-deleted item visible to the caller.
-- `GET /media/:assetId` — safe metadata and current thumbnail URL.
+- `GET /media?state=unused|used|processing|all&q=<filename>&cursor=<uuid>&limit=25` — `{ items, nextCursor }`; `state` defaults to `unused`, and thumbnail URLs expire after 15 minutes. Items include `lifecycleState`, `status`, `processingStatus`, `processingError`, and `unusedExpiresAt`. Members see their own uploads; owners/admins and members with `VIEW_CONTENT` can see organization media. `unused` contains READY assets without content references; `used` contains READY assets that have been attached; `processing` includes pending uploads and assets with queued, processing, or failed derivatives; `all` includes every non-deleted item visible to the caller.
+- `GET /media/:assetId` — safe metadata, upload `status`, derivative `processingStatus`/`processingError`, and current thumbnail URL.
 - `GET /media/:assetId/thumbnail` — `{ url, expiresInSeconds }`, or `404 THUMBNAIL_NOT_READY`.
 - `POST /media/upload/:assetId/abort` — abort a pending upload.
 - `POST /media/:assetId/retry-processing` — requeue failed thumbnail/metadata processing.
@@ -100,10 +100,10 @@ The API independently checks object size and file signature, returns `{ "assetId
 The composer should keep selected `File` objects in browser memory while the user edits. Opening or closing the composer does not start an upload or create content. Start the upload only after the user chooses **Post now**, **Schedule post**, or **Save as draft**:
 
 1. Show `Uploading media` while calling `POST /media/upload/initiate` and sending bytes directly to the returned object-storage URL (or the signed multipart part URLs).
-2. Show `Verifying and preparing media` after `POST /media/upload/:assetId/complete`; poll `GET /media/:assetId` until `status` is `READY`. If `PROCESSING_FAILED`, show `processingError` with Retry (`POST /media/:assetId/retry-processing`) and Remove (`DELETE /media/:assetId`) actions.
-3. When all selected media are READY, call `POST /content/actions` once with the chosen action and an `idempotencyKey`. Show the returned content/approval/publishing stages. For `PUBLISH_NOW`, poll the returned jobs or `GET /content/:id` and show `Publishing to <platform>` until each job reaches a terminal result. For `SCHEDULE`, show the scheduled time and each job's `SCHEDULED` state. For `DRAFT`, show `Saved as draft`.
+2. After `POST /media/upload/:assetId/complete`, use its `READY` status to enable content submission. The API has already verified the original; thumbnail/metadata work continues in the background. Poll `GET /media/:assetId` when showing derivative progress. If `processingStatus` is `FAILED`, show `processingError` with Retry (`POST /media/:assetId/retry-processing`) and Remove (`DELETE /media/:assetId`) actions; derivative failure does not make the verified original unattachable.
+3. When all selected media have `status: READY`, the frontend calls `POST /content/actions` once with the chosen action and an `idempotencyKey`. Show the returned content/approval/publishing stages. For `PUBLISH_NOW`, poll the returned jobs or `GET /content/:id` and show `Publishing to <platform>` until each job reaches a terminal result. For `SCHEDULE`, show the scheduled time and each job's `SCHEDULED` state. For `DRAFT`, show `Saved as draft`.
 
-To remove a processed unused upload, call `DELETE /media/:assetId`; the API returns `DELETE_PENDING`, and the S3 original and thumbnail are deleted asynchronously. The caller may delete their own uploads; owners/admins may delete any media that has no active references. Attached assets return `409 MEDIA_IN_USE` while any content record references them.
+To remove an unused verified upload, call `DELETE /media/:assetId`; the API returns `DELETE_PENDING`, and the S3 original and any thumbnail are deleted asynchronously. The caller may delete their own uploads; owners/admins may delete any media that has no active references. Attached assets return `409 MEDIA_IN_USE` while any content record references them.
 
 Supported declared file types: JPEG, PNG, WebP, GIF, MP4, QuickTime/MOV, and WebM, with filename extension matching the MIME type.
 
@@ -137,7 +137,7 @@ For scheduling, use `"action": "SCHEDULE"` and include `"scheduledAt": "2026-12-
 }
 ```
 
-`platformAccountIds` must contain 1–20 unique active organization accounts. `mediaAssetIds` is optional (up to 100), unique, and every ID must be a ready media asset in the organization.
+`platformAccountIds` must contain 1–20 unique active organization accounts. `mediaAssetIds` is optional (up to 100), unique, and every ID must be an upload-verified (`status: READY`) media asset in the organization. Derivative processing does not block attachment or publishing.
 
 Members can connect and use their own account slot for each platform within an organization. They see only their connected and assigned accounts in account pickers. Organization owners and admins can see all organization accounts. An account connected by another member is not available for a member's content unless assigned to that member, and a member cannot replace their locked account for that platform.
 
@@ -145,15 +145,15 @@ Media uploaded by a member is visible to that member. Owners/admins can preview 
 
 Creating a second organization requires a paid active subscription on every organization the user already owns. Free entitlements (single user and social access) apply only to the user's sole owned organization.
 
-For an existing draft, attach or replace media with `PATCH /content/:id` and `mediaAssetIds`. Upload completion alone does not attach an asset to content. First call `POST /media/upload/:assetId/complete`, wait until the media asset is `READY`, then include its ID in the draft create or edit request. Draft create, list, and detail responses include ordered safe media metadata (they never expose storage keys); use media detail for a short-lived signed thumbnail URL.
+For an existing draft, attach or replace media with `PATCH /content/:id` and `mediaAssetIds`. Upload completion alone does not attach an asset to content. First call `POST /media/upload/:assetId/complete`; once it returns `status: READY`, include its ID in the draft create or edit request. Content list and detail responses include ordered safe media metadata and a short-lived signed `thumbnailUrl` for each attached image or video when its thumbnail is ready. The URL expires after 15 minutes; it is `null` while derivative processing is pending. These responses never expose storage keys. `GET /media/:assetId` can also refresh the thumbnail URL.
 
 ### `GET /content?cursor=<uuid>&limit=25`
 
-Returns `{ items, nextCursor }`. Use `nextCursor` until `null`.
+Returns `{ items, nextCursor }`. Each item includes its publishing jobs and each destination's `latestPublishedPostUrl` and `publicationLinkStatus`. Use `nextCursor` until `null`.
 
 ### `GET /content/:id`
 
-Returns the content record, destination accounts, immutable `versions`, `approvals` and decisions, and `publishingJobs`. Each job has destination, state, provider IDs/URL when available, error code/message, attempt count, scheduled/published timestamps, and link status. Refetch after scheduling and poll or refresh while any job is pending, scheduled, processing, or awaiting confirmation.
+Returns the content record, destination accounts, immutable `versions`, `approvals` and decisions, and `publishingJobs`. Each job has destination, state, provider IDs, `externalPostUrl` when known, error code/message, attempt count, scheduled/published timestamps, and link status. Each destination also exposes `latestPublishedPostUrl` and `publicationLinkStatus` for direct rendering in content lists and detail views. Refetch after scheduling and poll or refresh while any job is pending, scheduled, processing, or awaiting confirmation.
 
 ### `PATCH /content/:id`
 

@@ -10,7 +10,15 @@ async function jsonRequest(url: string, init: RequestInit, write = false): Promi
   const body = await response.json().catch(() => ({})) as Json;
   if (!response.ok) {
     const retryable = response.status === 429 || response.status >= 500;
-    throw new ProviderOperationError(`PROVIDER_HTTP_${response.status}`, "The platform rejected the publishing request", retryable, write && response.status >= 500, { httpStatus: response.status });
+    const nestedError = body.error as Json | undefined;
+    const reason = typeof nestedError?.code === "string" ? nestedError.code : typeof nestedError?.status === "string" ? nestedError.status : undefined;
+    const message = typeof nestedError?.message === "string" ? nestedError.message.slice(0, 500) : "The platform rejected the publishing request";
+    throw new ProviderOperationError(`PROVIDER_HTTP_${response.status}`, message, retryable, write && response.status >= 500, { operation: new URL(url).pathname, httpStatus: response.status, ...(reason ? { providerReason: reason } : {}), providerMessage: message });
+  }
+  const providerError = body.error as Json | undefined;
+  if (providerError && typeof providerError.code === "string" && !["ok", "0"].includes(providerError.code.toLowerCase())) {
+    const message = typeof providerError.message === "string" ? providerError.message.slice(0, 500) : "The platform returned an application error";
+    throw new ProviderOperationError(`PROVIDER_API_${providerError.code.slice(0, 80)}`, message, false, false, { operation: new URL(url).pathname, providerReason: providerError.code, providerMessage: message, ...(typeof providerError.log_id === "string" ? { providerLogId: providerError.log_id } : {}) });
   }
   return { body, headers: response.headers };
 }
@@ -52,6 +60,7 @@ class XAdapter implements PlatformAdapter {
       mediaIds.push(mediaId);
     }
     const payload = { text: input.text, ...(mediaIds.length ? { media: { media_ids: mediaIds } } : {}) };
+    await input.beforeBillableOperation?.();
     const { body } = await jsonRequest("https://api.x.com/2/tweets", { method: "POST", headers: { authorization: `Bearer ${input.accessToken}`, "content-type": "application/json" }, body: JSON.stringify(payload) }, true);
     const data = body.data as Json | undefined;
     if (typeof data?.id !== "string") throw new ProviderOperationError("X_POST_ID_MISSING", "X returned no post identifier", false, true);
@@ -108,7 +117,10 @@ class LinkedInAdapter implements PlatformAdapter {
       }, true);
     const postId = headers.get("x-restli-id") ?? (typeof body.id === "string" ? body.id : undefined);
     if (!postId) throw new ProviderOperationError("LINKEDIN_POST_ID_MISSING", "LinkedIn returned no post identifier", false, true);
-    return { status: "PUBLISHED", externalPostId: postId, linkStatus: "UNAVAILABLE" };
+    const urnMatch = /^urn:li:(share|ugcPost):(\d+)$/.exec(postId);
+    const permalinkUrn = urnMatch ? `urn:li:${urnMatch[1] === "share" ? "activity" : "ugcPost"}:${urnMatch[2]}` : undefined;
+    const externalPostUrl = permalinkUrn ? `https://www.linkedin.com/feed/update/${permalinkUrn}/` : undefined;
+    return { status: "PUBLISHED", externalPostId: postId, ...(externalPostUrl ? { externalPostUrl } : {}), linkStatus: externalPostUrl ? "AVAILABLE" : "UNAVAILABLE" };
   }
 }
 
@@ -123,13 +135,17 @@ class TikTokAdapter implements PlatformAdapter {
     const creatorResult = await jsonRequest("https://open.tiktokapis.com/v2/post/publish/creator_info/query/", { method: "POST", headers: { authorization: `Bearer ${input.accessToken}`, "content-type": "application/json" }, body: "{}" });
     const creatorInfo = creatorResult.body.data as Json | undefined;
     const visibilityOptions = Array.isArray(creatorInfo?.privacy_level_options) ? creatorInfo.privacy_level_options.filter((value): value is string => typeof value === "string") : [];
-    const privacy = visibilityOptions.includes("PUBLIC_TO_EVERYONE") ? "PUBLIC_TO_EVERYONE" : visibilityOptions[0];
-    if (!privacy) throw new ProviderOperationError("TIKTOK_VISIBILITY_UNAVAILABLE", "TikTok did not return a valid visibility option for this account", false);
+    // Direct Post API clients that have not passed TikTok's audit may only
+    // publish SELF_ONLY content. Never infer public visibility from the
+    // creator's available options.
+    const privacy = visibilityOptions.includes("SELF_ONLY") ? "SELF_ONLY" : undefined;
+    if (!privacy) throw new ProviderOperationError("TIKTOK_PRIVATE_POST_REQUIRED", "TikTok requires this account and post to be private while the app is unaudited. Set the TikTok account to private, or complete the TikTok app audit before publishing publicly.", false, false, { operation: "/v2/post/publish/creator_info/query/", stage: "PRECHECK", privacyOptions: visibilityOptions });
     const initialized = await jsonRequest("https://open.tiktokapis.com/v2/post/publish/video/init/", { method: "POST", headers: { authorization: `Bearer ${input.accessToken}`, "content-type": "application/json" }, body: JSON.stringify({ post_info: { title: input.text.slice(0, 2200), privacy_level: privacy, disable_duet: false, disable_comment: false, disable_stitch: false }, source_info: { source: "FILE_UPLOAD", video_size: bytes.byteLength, chunk_size: chunkSize, total_chunk_count: count } }) }, true);
     const data = initialized.body.data as Json | undefined;
     const publishId = typeof data?.publish_id === "string" ? data.publish_id : undefined;
     const uploadUrl = typeof data?.upload_url === "string" ? data.upload_url : undefined;
     if (!publishId || !uploadUrl) throw new ProviderOperationError("TIKTOK_UPLOAD_INIT_INVALID", "TikTok did not return the upload session", false, true);
+    await input.persistExternalMediaId?.(publishId);
     try {
       for (let index = 0; index < count; index += 1) {
         const start = index * chunkSize;
@@ -149,18 +165,34 @@ class TikTokAdapter implements PlatformAdapter {
     const { body } = await jsonRequest("https://open.tiktokapis.com/v2/post/publish/status/fetch/", { method: "POST", headers: { authorization: `Bearer ${input.accessToken}`, "content-type": "application/json" }, body: JSON.stringify({ publish_id: input.externalMediaId }) });
     const data = body.data as Json | undefined;
     const status = data?.status;
+    if (typeof status !== "string") throw new ProviderOperationError("TIKTOK_STATUS_MISSING", "TikTok returned no publishing status", true, false, { operation: "/v2/post/publish/status/fetch/", publishId: input.externalMediaId, stage: "RECONCILIATION", responseCode: (body.error as Json | undefined)?.code ?? null });
     if (status === "PUBLISH_COMPLETE") {
       const idsValue = data?.publicaly_available_post_id;
-      const postIds = Array.isArray(idsValue) ? idsValue.filter((id): id is string => typeof id === "string") : [];
+      const postIds = Array.isArray(idsValue) ? idsValue.map((id) => typeof id === "string" ? id : typeof id === "number" && Number.isSafeInteger(id) ? String(id) : undefined).filter((id): id is string => Boolean(id)) : [];
       return { status: "PUBLISHED", ...(postIds[0] ? { externalPostId: postIds[0] } : {}), externalMediaId: input.externalMediaId, linkStatus: "UNAVAILABLE", platformResponse: { status } };
     }
-    if (status === "FAILED") throw new ProviderOperationError("TIKTOK_PUBLISH_FAILED", "TikTok failed to publish the video", false, false, { status });
-    return { status: "AWAITING_CONFIRMATION", externalMediaId: input.externalMediaId, linkStatus: "PENDING", nextStatusCheckAt: new Date(Date.now() + 45_000), platformResponse: { status: typeof status === "string" ? status : "PROCESSING" } };
+    if (status === "FAILED") {
+      const reason = typeof data?.fail_reason === "string" ? data.fail_reason : "TikTok reported that publishing failed";
+      const providerError = body.error as Json | undefined;
+      throw new ProviderOperationError("TIKTOK_PUBLISH_FAILED", `TikTok failed to publish the video: ${reason}`, false, false, { operation: "/v2/post/publish/status/fetch/", stage: "RECONCILIATION", publishId: input.externalMediaId, status, failReason: reason, ...(typeof providerError?.log_id === "string" ? { providerLogId: providerError.log_id } : {}) });
+    }
+    if (status === "SEND_TO_USER_INBOX") return { status: "REQUIRES_MANUAL_ACTION", externalMediaId: input.externalMediaId, linkStatus: "PENDING", platformResponse: { status, stage: "USER_ACTION_REQUIRED" } };
+    if (!["PROCESSING_UPLOAD", "PROCESSING_DOWNLOAD"].includes(status)) return { status: "REQUIRES_MANUAL_ACTION", externalMediaId: input.externalMediaId, linkStatus: "UNAVAILABLE", platformResponse: { status, stage: "UNRECOGNIZED_TIKTOK_STATUS" } };
+    return { status: "AWAITING_CONFIRMATION", externalMediaId: input.externalMediaId, linkStatus: "PENDING", nextStatusCheckAt: new Date(Date.now() + 45_000), platformResponse: { status } };
   }
 }
 
 class YouTubeAdapter implements PlatformAdapter {
   readonly platform: ExternalPlatform = "YOUTUBE";
+  private async youtubeError(response: Response, operation: string, videoId?: string, parsedBody?: Json) {
+    const body = parsedBody ?? await response.json().catch(() => ({})) as Json;
+    const error = body.error as Json | undefined;
+    const errors = Array.isArray(error?.errors) ? error.errors as Json[] : [];
+    const first = errors[0];
+    const reason = typeof first?.reason === "string" ? first.reason : typeof error?.status === "string" ? error.status : "UNKNOWN";
+    const message = typeof error?.message === "string" ? error.message.slice(0, 500) : "YouTube returned an error without a message";
+    return new ProviderOperationError(`YOUTUBE_${operation.toUpperCase()}_HTTP_${response.status}`, `YouTube ${operation} failed (${reason}): ${message}`, response.status === 429 || response.status >= 500, false, { operation, httpStatus: response.status, providerReason: reason, providerMessage: message, youtubeVideoId: videoId ?? null, stage: operation === "videos.insert" ? "UPLOAD" : "RECONCILIATION" });
+  }
   async publish(input: ProviderPublishInput): Promise<ProviderPublishResult> {
     if (input.media.length !== 1 || !input.media[0]!.mimeType.startsWith("video/")) throw new ProviderOperationError("YOUTUBE_VIDEO_REQUIRED", "YouTube upload requires exactly one video", false);
     const media = input.media[0]!;
@@ -170,29 +202,42 @@ class YouTubeAdapter implements PlatformAdapter {
     let response: Response;
     try {
       response = await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", { method: "POST", headers: { authorization: `Bearer ${input.accessToken}`, "content-type": "application/json; charset=UTF-8", "x-upload-content-type": media.mimeType, "x-upload-content-length": String(bytes.byteLength) }, body: JSON.stringify({ snippet: { title, description }, status: { privacyStatus: "public" } }), signal: AbortSignal.timeout(30_000) });
-    } catch { throw new ProviderOperationError("YOUTUBE_UPLOAD_INIT_NETWORK_ERROR", "YouTube did not confirm the upload session", true); }
-    if (!response.ok) throw new ProviderOperationError(`YOUTUBE_UPLOAD_INIT_HTTP_${response.status}`, "YouTube rejected the upload request", response.status === 429 || response.status >= 500, response.status >= 500, { httpStatus: response.status });
+    } catch (error) {
+      const cause = error instanceof Error ? error : new Error(String(error));
+      console.error("YouTube resumable upload initialization failed", { stage: "UPLOAD_INIT", platformAccountId: input.platformAccountId, errorName: cause.name, errorMessage: cause.message, stack: cause.stack });
+      throw new ProviderOperationError("YOUTUBE_UPLOAD_INIT_NETWORK_ERROR", "YouTube did not confirm the upload session", true);
+    }
+    if (!response.ok) throw await this.youtubeError(response, "videos.insert");
     const uploadUrl = response.headers.get("location");
     if (!uploadUrl || new URL(uploadUrl).host !== "www.googleapis.com") throw new ProviderOperationError("YOUTUBE_UPLOAD_URL_INVALID", "YouTube returned an invalid upload URL", false, true);
     try {
       response = await fetch(uploadUrl, { method: "PUT", headers: { "content-type": media.mimeType, "content-length": String(bytes.byteLength) }, body: Buffer.from(bytes), signal: AbortSignal.timeout(180_000) });
-    } catch { throw new ProviderOperationError("YOUTUBE_UPLOAD_UNCERTAIN", "YouTube may have received the video; publication status must be reconciled", false, true); }
+    } catch (error) {
+      const cause = error instanceof Error ? error : new Error(String(error));
+      console.error("YouTube video upload request failed", { stage: "UPLOAD_BYTES", platformAccountId: input.platformAccountId, mediaAssetId: media.id, fileSize: bytes.byteLength, errorName: cause.name, errorMessage: cause.message, stack: cause.stack });
+      throw new ProviderOperationError("YOUTUBE_UPLOAD_UNCERTAIN", "YouTube may have received the video; publication status must be reconciled", false, true);
+    }
     const body = await response.json().catch(() => ({})) as Json;
-    if (!response.ok) throw new ProviderOperationError(`YOUTUBE_UPLOAD_HTTP_${response.status}`, "YouTube rejected the uploaded video", response.status === 429 || response.status >= 500, response.status >= 500, { httpStatus: response.status });
+    if (!response.ok) throw await this.youtubeError(response, "videos.insert", undefined, body);
     if (typeof body.id !== "string") throw new ProviderOperationError("YOUTUBE_VIDEO_ID_MISSING", "YouTube did not return a video ID", false, true);
-    return { status: "AWAITING_CONFIRMATION", externalMediaId: body.id, externalPostId: body.id, linkStatus: "PENDING", nextStatusCheckAt: new Date(Date.now() + 60_000), platformResponse: { videoId: body.id } };
+    await input.persistExternalMediaId?.(body.id);
+    return { status: "AWAITING_CONFIRMATION", externalMediaId: body.id, externalPostId: body.id, externalPostUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(body.id)}`, linkStatus: "PENDING", nextStatusCheckAt: new Date(Date.now() + 60_000), platformResponse: { videoId: body.id } };
   }
   async reconcile(input: ProviderPublishInput): Promise<ProviderPublishResult> {
     if (!input.externalMediaId) throw new ProviderOperationError("YOUTUBE_VIDEO_ID_MISSING", "The YouTube video ID is missing", false);
     const url = new URL("https://www.googleapis.com/youtube/v3/videos");
     url.search = new URLSearchParams({ part: "status,processingDetails", id: input.externalMediaId }).toString();
-    const { body } = await jsonRequest(url.href, { headers: { authorization: `Bearer ${input.accessToken}` } });
+    let response: Response;
+    try { response = await fetch(url.href, { headers: { authorization: `Bearer ${input.accessToken}`, accept: "application/json" }, signal: AbortSignal.timeout(60_000) }); }
+    catch { throw new ProviderOperationError("YOUTUBE_VIDEOS_LIST_NETWORK_ERROR", "YouTube could not confirm the uploaded video's status", true, false, { operation: "videos.list", youtubeVideoId: input.externalMediaId, stage: "RECONCILIATION" }); }
+    if (!response.ok) throw await this.youtubeError(response, "videos.list", input.externalMediaId);
+    const body = await response.json().catch(() => ({})) as Json;
     const items = body.items as Array<Json> | undefined;
     const video = items?.[0];
     if (!video) throw new ProviderOperationError("YOUTUBE_VIDEO_NOT_FOUND", "YouTube did not return the uploaded video", true);
     const status = video.status as Json | undefined;
     const processing = video.processingDetails as Json | undefined;
-    if (status?.uploadStatus === "processed" || processing?.processingStatus === "succeeded") return { status: "PUBLISHED", externalPostId: input.externalMediaId, externalMediaId: input.externalMediaId, linkStatus: "UNAVAILABLE", platformResponse: { uploadStatus: status?.uploadStatus ?? null, processingStatus: processing?.processingStatus ?? null } };
+    if (status?.uploadStatus === "processed" || processing?.processingStatus === "succeeded") return { status: "PUBLISHED", externalPostId: input.externalMediaId, externalMediaId: input.externalMediaId, externalPostUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(input.externalMediaId)}`, linkStatus: "AVAILABLE", platformResponse: { uploadStatus: status?.uploadStatus ?? null, processingStatus: processing?.processingStatus ?? null } };
     if (status?.uploadStatus === "failed" || status?.uploadStatus === "rejected") throw new ProviderOperationError("YOUTUBE_PROCESSING_FAILED", "YouTube rejected the uploaded video during processing", false);
     return { status: "AWAITING_CONFIRMATION", externalPostId: input.externalMediaId, externalMediaId: input.externalMediaId, linkStatus: "PENDING", nextStatusCheckAt: new Date(Date.now() + 60_000), platformResponse: { uploadStatus: status?.uploadStatus ?? "uploaded" } };
   }

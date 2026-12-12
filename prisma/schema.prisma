@@ -155,6 +155,13 @@ enum MediaAssetStatus {
   DELETED
 }
 
+enum MediaProcessingStatus {
+  QUEUED
+  PROCESSING
+  READY
+  FAILED
+}
+
 enum MediaResourceType {
   IMAGE
   VIDEO
@@ -238,6 +245,12 @@ enum PaymentWebhookStatus {
   FAILED
 }
 
+enum XPostChargeStatus {
+  RESERVED
+  CONSUMED
+  RELEASED
+}
+
 enum SubscriptionChangeType {
   UPGRADE
   DOWNGRADE
@@ -286,6 +299,7 @@ model User {
   sentInvitations OrganizationInvitation[] @relation("InvitationInviter")
   acceptedInvitations OrganizationInvitation[] @relation("InvitationAccepter")
   initiatedPayments PaymentTransaction[] @relation("PaymentInitiator")
+  initiatedXPostPurchases XPostPurchase[]
   oauthIdentities OAuthIdentity[]
   integrationOAuthStates IntegrationOAuthState[]
   outstandConnectionAttempts OutstandConnectionAttempt[]
@@ -324,6 +338,9 @@ model Organization {
   subscriptions OrganizationSubscription[]
   paymentTransactions PaymentTransaction[]
   billingInvoices BillingInvoice[]
+  xPostWallet XPostWallet?
+  xPostPurchases XPostPurchase[]
+  xPostCharges XPostCharge[]
   subscriptionChanges SubscriptionChange[]
   usageReservations UsageReservation[]
   usageRecords UsageRecord[]
@@ -667,6 +684,7 @@ model MediaAsset {
   durationSeconds   Float?
   metadata          Json?
   status            MediaAssetStatus @default(PENDING_UPLOAD)
+  processingStatus  MediaProcessingStatus?
   uploadExpiresAt   DateTime?        @db.Timestamptz(3)
   unusedExpiresAt   DateTime?        @db.Timestamptz(3)
   usedAt            DateTime?        @db.Timestamptz(3)
@@ -824,6 +842,7 @@ model PublishingJob {
   platformAccount   PlatformAccount   @relation(fields: [organizationId, platformAccountId], references: [organizationId, id], onDelete: Restrict)
   requestedBy       User              @relation("PublishingJobRequester", fields: [requestedById], references: [id], onDelete: Restrict)
   attempts           PublishingAttempt[]
+  xPostCharge        XPostCharge?
 
   @@unique([organizationId, id])
   @@unique([organizationId, idempotencyKey])
@@ -1082,6 +1101,51 @@ model PaymentWebhookEvent {
 
   @@index([processingStatus, receivedAt])
   @@index([providerReference])
+}
+
+model XPostWallet {
+  organizationId String @id @db.Uuid
+  availableCredits Int @default(0)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+model XPostPurchase {
+  id String @id @default(uuid()) @db.Uuid
+  organizationId String @db.Uuid
+  initiatedByUserId String @db.Uuid
+  reference String @unique @db.VarChar(128)
+  quantity Int
+  amountMinor Int
+  currency BillingCurrency @default(NGN)
+  unitPriceUsdMicros Int
+  fxRateNgnPerUsdMinor Int
+  status PaymentTransactionStatus @default(INITIALIZING)
+  authorizationUrl String? @db.VarChar(2048)
+  accessCode String? @db.VarChar(255)
+  expiresAt DateTime @db.Timestamptz(3)
+  paidAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  initiatedBy User @relation(fields: [initiatedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, createdAt])
+  @@index([status, expiresAt])
+}
+
+model XPostCharge {
+  id String @id @default(uuid()) @db.Uuid
+  organizationId String @db.Uuid
+  publishingJobId String @unique @db.Uuid
+  status XPostChargeStatus @default(RESERVED)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  publishingJob PublishingJob @relation(fields: [publishingJobId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, status])
 }
 
 model SubscriptionChange {

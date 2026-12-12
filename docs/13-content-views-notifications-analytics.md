@@ -51,7 +51,7 @@ Example response shape:
 }
 ```
 
-- `GET /notifications/ws?organizationId=<uuid>` is the authenticated WebSocket stream. Browser clients use the same-site `access_token` cookie and organization query parameter. The server sends `connected` then `notification.created` events. Notifications are persisted and remain available through REST if the socket is disconnected.
+- `GET /notifications/ws?organizationId=<uuid>` is the authenticated WebSocket stream. Use `wss://<api-host>/v1/notifications/ws?organizationId=<uuid>` (or `/api/v1`). Browser WebSocket APIs cannot set an `Authorization` header, so this endpoint authenticates with the `access_token` cookie automatically attached for the API host. `withCredentials` is not a WebSocket constructor option. For a cross-site frontend, configure the login cookie as `SameSite=None; Secure`, and allow the exact frontend origin in `CORS_ORIGINS`; reconnect with backoff after close. The server sends `connected` then notification and organization state events. Notifications are persisted and remain available through REST if the socket is disconnected.
 
 Notification types include `CONTENT_SCHEDULED`, `CONTENT_NEEDS_APPROVAL`, `APPROVAL_DECIDED`, `PUBLISH_SUCCEEDED`, `PUBLISH_FAILED`, and `PUBLISH_REQUIRES_ACTION`.
 

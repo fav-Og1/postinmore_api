@@ -3,59 +3,110 @@ import { z } from "zod";
 import { getOAuthRedirectUri } from "./oauth-redirect.js";
 
 const DEFAULT_API_BASE_URL = "https://footer-task-relight.ngrok-free.dev";
-const configuredApiBaseUrl = z.string().url().safeParse(process.env.API_BASE_URL || DEFAULT_API_BASE_URL);
-const oauthCallbackBaseUrl = configuredApiBaseUrl.success
-  ? configuredApiBaseUrl.data
-  : DEFAULT_API_BASE_URL;
-const paystackBaseUrl = configuredApiBaseUrl.success
-  ? configuredApiBaseUrl.data.replace(/\/$/, "")
+
+const nodeEnv =
+  process.env.NODE_ENV === "production"
+    ? "production"
+    : process.env.NODE_ENV === "test"
+      ? "test"
+      : "development";
+
+const isProduction = nodeEnv === "production";
+
+const configuredApiBaseUrl =
+  process.env.API_BASE_URL ||
+  (isProduction ? "https://postinmore-api.onrender.com" : DEFAULT_API_BASE_URL);
+
+const parsedApiBaseUrl = z.string().url().safeParse(configuredApiBaseUrl);
+
+const oauthCallbackBaseUrl = parsedApiBaseUrl.success
+  ? parsedApiBaseUrl.data
   : DEFAULT_API_BASE_URL;
 
-const nodeEnv = process.env.NODE_ENV === "production"
-  ? "production"
-  : process.env.NODE_ENV === "test"
-    ? "test"
-    : "development";
+const paystackBaseUrl = oauthCallbackBaseUrl.replace(/\/$/, "");
 
 const developmentSecret = (name: string, fallback: string) =>
-  nodeEnv === "production" ? process.env[name] || "" : process.env[name] || fallback;
+  isProduction ? process.env[name] || "" : process.env[name] || fallback;
 
 const normalizedEnv = {
   ...process.env,
-  API_BASE_URL: process.env.API_BASE_URL || DEFAULT_API_BASE_URL,
+
+  NODE_ENV: nodeEnv,
+
+  HOST: process.env.HOST || (isProduction ? "0.0.0.0" : "127.0.0.1"),
+
+  API_BASE_URL: configuredApiBaseUrl,
+
+  APP_BASE_URL:
+    process.env.APP_BASE_URL ||
+    (isProduction ? "https://postinmore.com" : "http://localhost:8443"),
+
+  CORS_ORIGINS:
+    process.env.CORS_ORIGINS ||
+    (isProduction ? "https://postinmore.com" : "http://localhost:8443"),
+
+  PORT: process.env.PORT?.trim() || undefined,
+
   REDIS_URL:
     process.env.REDIS_URL ||
     process.env.REDIS_URI ||
-    (nodeEnv === "production" ? "" : "redis://127.0.0.1:6379"),
+    (isProduction ? "" : "redis://127.0.0.1:6379"),
+
   JWT_ACCESS_SECRET:
     process.env.JWT_ACCESS_SECRET ||
     process.env.AUTH_SECRET ||
     process.env.JWT_PRIVATE_KEY ||
     developmentSecret("JWT_ACCESS_SECRET", "development-access-secret-change-me-32"),
+
   JWT_REFRESH_SECRET:
     process.env.JWT_REFRESH_SECRET ||
     process.env.JWT_REFRESH_PRIVATE_KEY ||
     developmentSecret("JWT_REFRESH_SECRET", "development-refresh-secret-change-me-32"),
+
   OTP_HASHING_SECRET:
     process.env.OTP_HASHING_SECRET ||
     process.env.AUTH_OTP_SECRET ||
     developmentSecret("OTP_HASHING_SECRET", "development-otp-secret-change-me-32"),
+
+  COOKIE_SECRET: developmentSecret(
+    "COOKIE_SECRET",
+    "development-cookie-secret-change-me-32",
+  ),
+
+  COOKIE_SECURE: process.env.COOKIE_SECURE || (isProduction ? "true" : ""),
+
   GOOGLE_OAUTH_REDIRECT_URI:
     process.env.GOOGLE_OAUTH_REDIRECT_URI ||
     getOAuthRedirectUri(oauthCallbackBaseUrl, "google"),
+
   FACEBOOK_OAUTH_REDIRECT_URI:
     process.env.FACEBOOK_OAUTH_REDIRECT_URI ||
     getOAuthRedirectUri(oauthCallbackBaseUrl, "facebook"),
+
   TIKTOK_OAUTH_REDIRECT_URI:
     process.env.TIKTOK_OAUTH_REDIRECT_URI ||
     getOAuthRedirectUri(oauthCallbackBaseUrl, "tiktok"),
-  GOOGLE_CHANNEL_OAUTH_REDIRECT_URI: process.env.GOOGLE_CHANNEL_OAUTH_REDIRECT_URI || `${oauthCallbackBaseUrl.replace(/\/$/, "")}/v1/platform-connections/oauth/google/callback`,
-  TIKTOK_CHANNEL_OAUTH_REDIRECT_URI: process.env.TIKTOK_CHANNEL_OAUTH_REDIRECT_URI || `${oauthCallbackBaseUrl.replace(/\/$/, "")}/v1/platform-connections/oauth/tiktok/callback`,
-  LINKEDIN_CHANNEL_OAUTH_REDIRECT_URI: process.env.LINKEDIN_CHANNEL_OAUTH_REDIRECT_URI || `${oauthCallbackBaseUrl.replace(/\/$/, "")}/v1/platform-connections/oauth/linkedin/callback`,
-  X_CHANNEL_OAUTH_REDIRECT_URI: process.env.X_CHANNEL_OAUTH_REDIRECT_URI || `${oauthCallbackBaseUrl.replace(/\/$/, "")}/v1/platform-connections/oauth/x/callback`,
+
+  GOOGLE_CHANNEL_OAUTH_REDIRECT_URI:
+    process.env.GOOGLE_CHANNEL_OAUTH_REDIRECT_URI ||
+    `${paystackBaseUrl}/v1/platform-connections/oauth/google/callback`,
+
+  TIKTOK_CHANNEL_OAUTH_REDIRECT_URI:
+    process.env.TIKTOK_CHANNEL_OAUTH_REDIRECT_URI ||
+    `${paystackBaseUrl}/v1/platform-connections/oauth/tiktok/callback`,
+
+  LINKEDIN_CHANNEL_OAUTH_REDIRECT_URI:
+    process.env.LINKEDIN_CHANNEL_OAUTH_REDIRECT_URI ||
+    `${paystackBaseUrl}/v1/platform-connections/oauth/linkedin/callback`,
+
+  X_CHANNEL_OAUTH_REDIRECT_URI:
+    process.env.X_CHANNEL_OAUTH_REDIRECT_URI ||
+    `${paystackBaseUrl}/v1/platform-connections/oauth/x/callback`,
+
   PAYSTACK_CALLBACK_URL:
     process.env.PAYSTACK_CALLBACK_URL ||
     `${paystackBaseUrl}/v1/billing/checkout/callback`,
+
   PAYSTACK_WEBHOOK_URL:
     process.env.PAYSTACK_WEBHOOK_URL ||
     `${paystackBaseUrl}/v1/webhooks/paystack`,
@@ -64,12 +115,15 @@ const normalizedEnv = {
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   APP_NAME: z.string().min(1).default("postinmore-api"),
-  HOST: z.string().min(1).default("127.0.0.1"),
-  PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  HOST: z.string().min(1).default("0.0.0.0"),
+  PORT:  z.preprocess(
+  (value) => (value === "" || value == null ? undefined : value),
+  z.coerce.number().int().min(1).max(65535).default(4000),
+),
   API_BASE_URL: z.string().url().default(DEFAULT_API_BASE_URL),
-  APP_BASE_URL: z.string().url().default("http://localhost:3000"),
+  APP_BASE_URL: z.string().url().default("http://localhost:8443"),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
-  CORS_ORIGINS: z.string().default("http://localhost:3000"),
+  CORS_ORIGINS: z.string().default("http://localhost:8443"),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(100),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
   DATABASE_URL: z.string().min(1),
@@ -106,7 +160,7 @@ const envSchema = z.object({
   BILLING_DEFAULT_CURRENCY: z.enum(["USD", "NGN"]).default("NGN"),
   BILLING_GRACE_PERIOD_DAYS: z.coerce.number().int().min(0).max(365).default(7),
   X_API_USD_NGN_RATE: z.coerce.number().min(1).max(1_000_000).default(1394.79),
-  COOKIE_SECRET: z.string().min(32).default("development-cookie-secret-change-me-32"),
+  COOKIE_SECRET:  z.string().min(32),
   COOKIE_DOMAIN: z.string().optional().default(""),
   COOKIE_SECURE: z.string().optional().default(""),
   COOKIE_SAME_SITE: z.enum(["lax", "strict", "none"]).optional().default("lax"),

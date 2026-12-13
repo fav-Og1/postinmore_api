@@ -40,7 +40,7 @@ function quote(quantity = 1) {
     providerOperation: "POST /2/tweets",
     providerUnitPriceUsd: "0.015000",
     postingPrices: [
-      { operation: "Post: Create", endpoint: "POST /2/tweets", providerUnitPriceUsd: "0.015000", appUnitPriceUsd: usd(unitPriceUsdMicros()), appUnitPriceNgn: ngn(unitPriceNgn(rateMinor)), note: "Post without a URL" },
+      { operation: "Post: Create", endpoint: "POST /2/tweets", providerUnitPriceUsd: "0.015000", appUnitPriceUsd: usd(unitPriceUsdMicros()), appUnitPriceNgn: ngn(unitPriceNgnKobo(rateMinor)), note: "Post without a URL" },
       { operation: "Post: Create (with URL)", endpoint: "POST /2/tweets", providerUnitPriceUsd: "0.200000", appUnitPriceUsd: usd(retailPriceUsdMicros(X_CREATE_POST_WITH_URL_USD_MICROS)), appUnitPriceNgn: ngn(Math.ceil(retailPriceUsdMicros(X_CREATE_POST_WITH_URL_USD_MICROS) * rateMinor / 1_000_000)), note: "Post containing a URL" },
       { operation: "Post: Create (summoned)", endpoint: "POST /2/tweets", providerUnitPriceUsd: "0.010000", appUnitPriceUsd: usd(retailPriceUsdMicros(10_000)), appUnitPriceNgn: ngn(Math.ceil(retailPriceUsdMicros(10_000) * rateMinor / 1_000_000)), note: "Summoned post, when applicable" },
     ],

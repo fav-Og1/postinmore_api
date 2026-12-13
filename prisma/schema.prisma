@@ -1140,6 +1140,8 @@ model XPostCharge {
   organizationId String @db.Uuid
   publishingJobId String @unique @db.Uuid
   status XPostChargeStatus @default(RESERVED)
+  amountUsdMicros Int @default(15450)
+  operation String @default("POST_WITHOUT_URL") @db.VarChar(64)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)

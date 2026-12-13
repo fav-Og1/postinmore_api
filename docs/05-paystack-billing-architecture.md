@@ -4,7 +4,11 @@
 
 ## Billing ownership and configuration
 
-An organization owns one effective subscription. Plan catalog records are configurable and versioned: team seat band (2–20, 21–50, 51–100), interval (monthly, six-month, annual), currency, amount in minor units, Paystack plan code, and entitlement configuration. Never accept amount or plan entitlement from the browser as authoritative. Do not invent prices. Capacity includes the owner; downgrades that exceed target capacity remain pending until resolved.
+An organization owns one effective subscription. Plan catalog records are configurable and versioned: team seat band (1–20, 21–50, 51–100), interval (monthly, six-month, annual), currency, amount in minor units, Paystack plan code, and entitlement configuration. The 1–20 plan supports a solo owner, who can invite members later. Paid tiers enable unlimited social publishing, supported community/messaging workflows, publishing channels, and organization review/approval workflows. Never accept amount or plan entitlement from the browser as authoritative. Do not invent prices. Capacity includes the owner; downgrades that exceed target capacity remain pending until resolved.
+
+X API billing is separate from the organization subscription: X uses pay-per-use credits and has no X API subscription. Each member's connected X account remains tied to that member, while an organization billing manager may buy credits into the shared organization wallet for member use. Meter per-post costs from current official endpoint rates and show the applicable line item, markup, currency conversion, and total before checkout.
+
+The X API price list currently bills `POST /2/tweets` at $0.015 per standard post, $0.200 per post containing a URL, and $0.010 per summoned post. Prices can change; review [X's official pay-per-use pricing documentation](https://docs.x.com/x-api/getting-started/pricing) when updating the rate card.
 
 Paystack executes charges and recurring billing. The local subscription is authoritative for app entitlements; Paystack remains authoritative for provider transaction and subscription execution state. Map provider statuses into explicit local lifecycle states (`FREE`, `PENDING_PAYMENT`, `ACTIVE`, `NON_RENEWING`, `PAST_DUE`, `ATTENTION`, `GRACE_PERIOD`, `EXPIRED`, `CANCELLED`, `INCOMPLETE`).
 

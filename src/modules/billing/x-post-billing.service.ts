@@ -7,13 +7,17 @@ import { PaystackApiError, PaystackClient, PaystackTransportError } from "../../
 import { requireBillingManager } from "./billing.service.js";
 
 const X_CREATE_POST_USD_MICROS = 15_000;
+const X_CREATE_POST_WITH_URL_USD_MICROS = 200_000;
 const X_MARKUP_BPS = 300;
+const X_MARKUP_MULTIPLIER = 10_000 + X_MARKUP_BPS;
 const MIN_PAYSTACK_NGN_KOBO = 5_000;
 const MAX_PURCHASE_QUANTITY = 1_000;
 
 function unitPriceUsdMicros() {
-  return Math.ceil(X_CREATE_POST_USD_MICROS * (10_000 + X_MARKUP_BPS) / 10_000);
+  return Math.ceil(X_CREATE_POST_USD_MICROS * X_MARKUP_MULTIPLIER / 10_000);
 }
+
+function retailPriceUsdMicros(providerPrice: number) { return Math.ceil(providerPrice * X_MARKUP_MULTIPLIER / 10_000); }
 
 function unitPriceNgnKobo(rateMinor: number) {
   return Math.ceil(unitPriceUsdMicros() * rateMinor / 1_000_000);
@@ -35,6 +39,11 @@ function quote(quantity = 1) {
     provider: "X",
     providerOperation: "POST /2/tweets",
     providerUnitPriceUsd: "0.015000",
+    postingPrices: [
+      { operation: "Post: Create", endpoint: "POST /2/tweets", providerUnitPriceUsd: "0.015000", appUnitPriceUsd: usd(unitPriceUsdMicros()), appUnitPriceNgn: ngn(unitPriceNgn(rateMinor)), note: "Post without a URL" },
+      { operation: "Post: Create (with URL)", endpoint: "POST /2/tweets", providerUnitPriceUsd: "0.200000", appUnitPriceUsd: usd(retailPriceUsdMicros(X_CREATE_POST_WITH_URL_USD_MICROS)), appUnitPriceNgn: ngn(Math.ceil(retailPriceUsdMicros(X_CREATE_POST_WITH_URL_USD_MICROS) * rateMinor / 1_000_000)), note: "Post containing a URL" },
+      { operation: "Post: Create (summoned)", endpoint: "POST /2/tweets", providerUnitPriceUsd: "0.010000", appUnitPriceUsd: usd(retailPriceUsdMicros(10_000)), appUnitPriceNgn: ngn(Math.ceil(retailPriceUsdMicros(10_000) * rateMinor / 1_000_000)), note: "Summoned post, when applicable" },
+    ],
     markupPercent: 3,
     unitPriceUsd: usd(unitUsd),
     unitPriceNgn: ngn(unitNgn),
@@ -59,7 +68,7 @@ function record(value: unknown): Record<string, unknown> | null {
 export async function getXPostBilling(userId: string, organizationId: string) {
   await requireBillingManager(userId, organizationId);
   const wallet = await prisma.xPostWallet.findUnique({ where: { organizationId } });
-  return { pricing: quote(), availableCredits: wallet?.availableCredits ?? 0 };
+  return { pricing: quote(), availableCreditsUsd: usd(wallet?.availableCredits ?? 0) };
 }
 
 export async function initializeXPostCheckout(
@@ -100,7 +109,7 @@ export async function initializeXPostCheckout(
       callbackUrl: env.PAYSTACK_CALLBACK_URL,
     });
     await prisma.xPostPurchase.update({ where: { id: purchase.id }, data: { status: "PENDING", authorizationUrl: initialized.authorization_url, accessCode: initialized.access_code } });
-    return { reference, status: "PENDING", quantity: purchase.quantity, amountNgn: ngn(purchase.amountMinor), amountNgnMinor: purchase.amountMinor, authorizationUrl: initialized.authorization_url, accessCode: initialized.access_code, expiresAt };
+    return { reference, status: "PENDING", quantity: purchase.quantity, amountNgn: ngn(purchase.amountMinor), amountNgnMinor: purchase.amountMinor, itemizedCost: { lineItems: [{ description: "X API Post: Create credits", quantity: purchase.quantity, providerUnitPriceUsd: "0.015000", markupPercent: X_MARKUP_BPS / 100, unitPriceUsd: usd(unitPriceUsdMicros()), totalUsd: usd(unitPriceUsdMicros() * purchase.quantity) }], fxRateNgnPerUsd: pricing.fxRateNgnPerUsd, totalNgn: ngn(purchase.amountMinor), currency: "NGN", note: "This purchase funds the shared organization wallet. URL and summoned posts draw down the wallet at their listed rates." }, authorizationUrl: initialized.authorization_url, accessCode: initialized.access_code, expiresAt };
   } catch (error) {
     const unknown = error instanceof PaystackTransportError || (error instanceof PaystackApiError && error.outcomeUnknown);
     await prisma.xPostPurchase.update({ where: { id: purchase.id }, data: { status: unknown ? "UNKNOWN" : "FAILED" } });
@@ -133,7 +142,8 @@ async function creditPurchase(reference: string, organizationId?: string) {
     if (!current || current.status === "SUCCESS") return "already_credited";
     if (!["INITIALIZING", "PENDING", "UNKNOWN"].includes(current.status)) throw new AppError(409, "X_POST_CHECKOUT_ALREADY_FINALIZED", "This checkout has already been finalized");
     await tx.xPostPurchase.update({ where: { id: current.id }, data: { status: "SUCCESS", paidAt } });
-    await tx.xPostWallet.upsert({ where: { organizationId: current.organizationId }, create: { organizationId: current.organizationId, availableCredits: current.quantity }, update: { availableCredits: { increment: current.quantity } } });
+    const creditValueUsdMicros = current.quantity * current.unitPriceUsdMicros;
+    await tx.xPostWallet.upsert({ where: { organizationId: current.organizationId }, create: { organizationId: current.organizationId, availableCredits: creditValueUsdMicros }, update: { availableCredits: { increment: creditValueUsdMicros } } });
     await tx.auditLog.create({ data: { organizationId: current.organizationId, actorUserId: current.initiatedByUserId, action: "billing.x_post_credits_purchased", resourceType: "x_post_purchase", resourceId: current.id, metadata: { reference, quantity: current.quantity, amountNgnMinor: current.amountMinor, unitPriceUsdMicros: current.unitPriceUsdMicros, fxRateNgnPerUsdMinor: current.fxRateNgnPerUsdMinor } } });
     return "credited";
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
@@ -153,10 +163,13 @@ export async function processXPostBillingWebhook(reference: string) {
   return true;
 }
 
-export async function reserveXPostCredit(tx: Prisma.TransactionClient, organizationId: string, publishingJobId: string) {
-  const wallet = await tx.xPostWallet.updateMany({ where: { organizationId, availableCredits: { gte: 1 } }, data: { availableCredits: { decrement: 1 } } });
-  if (!wallet.count) throw new AppError(402, "X_POST_PREPAYMENT_REQUIRED", "Buy X post credits before scheduling content for X", { pricingEndpoint: "/v1/billing/x/pricing", checkoutEndpoint: "/v1/billing/x/checkout" });
-  await tx.xPostCharge.create({ data: { organizationId, publishingJobId, status: "RESERVED" } });
+export async function reserveXPostCredit(tx: Prisma.TransactionClient, organizationId: string, publishingJobId: string, text: string) {
+  const withUrl = /(?:https?:\/\/|www\.)\S+/i.test(text);
+  const amountUsdMicros = withUrl ? retailPriceUsdMicros(X_CREATE_POST_WITH_URL_USD_MICROS) : unitPriceUsdMicros();
+  const operation = withUrl ? "POST_WITH_URL" : "POST_WITHOUT_URL";
+  const wallet = await tx.xPostWallet.updateMany({ where: { organizationId, availableCredits: { gte: amountUsdMicros } }, data: { availableCredits: { decrement: amountUsdMicros } } });
+  if (!wallet.count) throw new AppError(402, "X_POST_PREPAYMENT_REQUIRED", "Buy X post credits before scheduling content for X", { pricingEndpoint: "/v1/billing/x/pricing", checkoutEndpoint: "/v1/billing/x/checkout", requiredCreditsUsd: usd(amountUsdMicros), operation });
+  await tx.xPostCharge.create({ data: { organizationId, publishingJobId, status: "RESERVED", amountUsdMicros, operation } });
 }
 
 export async function consumeXPostCredit(publishingJobId: string) {
@@ -167,7 +180,7 @@ export async function releaseXPostCredit(tx: Prisma.TransactionClient, publishin
   const charge = await tx.xPostCharge.findUnique({ where: { publishingJobId } });
   if (!charge || charge.status !== "RESERVED") return false;
   const changed = await tx.xPostCharge.updateMany({ where: { id: charge.id, status: "RESERVED" }, data: { status: "RELEASED" } });
-  if (changed.count) await tx.xPostWallet.update({ where: { organizationId: charge.organizationId }, data: { availableCredits: { increment: 1 } } });
+  if (changed.count) await tx.xPostWallet.update({ where: { organizationId: charge.organizationId }, data: { availableCredits: { increment: charge.amountUsdMicros } } });
   return Boolean(changed.count);
 }
 
@@ -182,5 +195,5 @@ export async function listXPostBillingHistory(userId: string, organizationId: st
     prisma.xPostPurchase.findMany({ where: { organizationId }, orderBy: { createdAt: "desc" }, take: limit, select: { reference: true, quantity: true, amountMinor: true, unitPriceUsdMicros: true, fxRateNgnPerUsdMinor: true, status: true, paidAt: true, createdAt: true } }),
     prisma.xPostCharge.findMany({ where: { organizationId }, orderBy: { createdAt: "desc" }, take: limit, include: { publishingJob: { select: { contentId: true, platformAccount: { select: { displayName: true } } } } } }),
   ]);
-  return { availableCredits: wallet?.availableCredits ?? 0, purchases, charges };
+  return { availableCreditsUsd: usd(wallet?.availableCredits ?? 0), purchases, charges };
 }

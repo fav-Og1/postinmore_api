@@ -47,7 +47,7 @@ export async function scheduleContent(userId: string, organizationId: string, co
       const exists = await tx.publishingJob.findFirst({ where: { organizationId, contentId, contentVersionId: version.id, platformAccountId: destination.platformAccountId, status: { in: ["PENDING", "SCHEDULED", "PROCESSING", "AWAITING_CONFIRMATION", "PUBLISHED"] } } });
       if (exists) { created.push(exists); continue; }
       const job = await tx.publishingJob.create({ data: { organizationId, contentId, contentVersionId: version.id, platformAccountId: destination.platformAccountId, requestedById: userId, status: scheduledAt.getTime() <= Date.now() ? "PENDING" : "SCHEDULED", scheduledAt, idempotencyKey: `${idempotencyKey ?? randomUUID()}:${destination.platformAccountId}`, platformResponse: { variantBody: destinationSnapshot.find((v) => v.platformAccountId === destination.platformAccountId)?.variantBody ?? null, mediaAssetIds: content.media.map((m) => m.mediaAssetId) } } });
-      if (destination.platformAccount.platform === "X") await reserveXPostCredit(tx, organizationId, job.id);
+      if (destination.platformAccount.platform === "X") await reserveXPostCredit(tx, organizationId, job.id, destinationSnapshot.find((v) => v.platformAccountId === destination.platformAccountId)?.variantBody ?? version.body);
       created.push(job);
     }
     await tx.content.update({ where: { id: contentId }, data: { status: scheduledAt.getTime() <= Date.now() ? "PUBLISHING" : "SCHEDULED", scheduledAt } });

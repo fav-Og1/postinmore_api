@@ -19,8 +19,7 @@
     "db:studio": "prisma studio --config prisma7.config.ts",
     "seed:platform-admin": "tsx src/scripts/seed-platform-admin.ts",
     "billing:configure-plans": "tsx src/scripts/configure-paystack-plans.ts",
-    "billing:create-usd-plans": "tsx src/scripts/create-usd-paystack-plans.ts",
-    "billing:create-ngn-plans": "tsx src/scripts/create-ngn-paystack-plans.ts"
+    "billing:create-plans": "tsx src/scripts/create-paystack-plans.ts"
   },
   "overrides": {
     "effect": "3.22.1"

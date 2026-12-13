@@ -14,7 +14,18 @@ import {
 import { getXPostBilling, initializeXPostCheckout, listXPostBillingHistory, verifyXPostCheckout } from "../modules/billing/x-post-billing.service.js";
 
 export async function listBillingPlansController(_request: FastifyRequest, reply: FastifyReply) {
-  return reply.send({ plans: await listBillingPlans() });
+  return reply.send({
+    plans: await listBillingPlans(),
+    freePlan: {
+      tier: "FREE",
+      name: "Free",
+      minMembers: 1,
+      maxMembers: 1,
+      benefits: ["One successful daily post across the owner's connected social accounts"],
+      unavailable: ["Community and messaging management", "Publishing channel management"],
+      checkoutAvailable: false,
+    },
+  });
 }
 
 export async function getSubscriptionController(request: FastifyRequest, reply: FastifyReply) {

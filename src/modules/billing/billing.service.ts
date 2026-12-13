@@ -63,12 +63,30 @@ export async function listBillingPlans() {
       paystackPlanCode: true,
     },
   });
-  return plans.map(({ paystackPlanCode, ...plan }) => ({
-    ...plan,
-    minMembers: tierCapacity(plan.tier)[0],
-    maxMembers: tierCapacity(plan.tier)[1],
-    checkoutAvailable: Boolean(paystackPlanCode),
-  }));
+  return plans.map(({ paystackPlanCode, ...plan }) => {
+    const [minMembers, maxMembers] = tierCapacity(plan.tier);
+    const soloEligible = plan.tier === "TEAM_2_20";
+    return {
+      ...plan,
+      name: soloEligible ? plan.name.replace("Team 2-20", "Solo & Team 1-20") : plan.name,
+      minMembers: soloEligible ? 1 : minMembers,
+      maxMembers,
+      checkoutAvailable: Boolean(paystackPlanCode),
+      description: plan.tier === "TEAM_2_20"
+        ? "For an individual or a team of up to 20. Start solo and invite members as you grow."
+        : plan.tier === "TEAM_21_50"
+          ? "For organizations with 21–50 active members."
+          : "For organizations with 51–100 active members.",
+      benefits: [
+        "Unlimited daily social publishing across connected accounts",
+        "Community and messaging management, including supported WhatsApp and Instagram workflows",
+        "Access to supported publishing channels",
+        "Organization review and approval workflows",
+        `Up to ${maxMembers} active organization members`,
+      ],
+      accountOwnership: "Each member connects and retains their own authorized social accounts. A connected account cannot be transferred to another member.",
+    };
+  });
 }
 
 export async function getOrganizationSubscription(userId: string, organizationId: string) {
@@ -169,7 +187,8 @@ export async function initializeBillingCheckout(
       throw new AppError(503, "BILLING_PLAN_NOT_CONFIGURED", "This plan is not configured for Paystack checkout yet");
     }
     if (plan.tier === "FREE") throw new AppError(400, "FREE_PLAN_CHECKOUT_NOT_SUPPORTED", "The free plan cannot be purchased");
-    const [minimum, maximum] = tierCapacity(plan.tier);
+    const [, maximum] = tierCapacity(plan.tier);
+    const minimum = plan.tier === "TEAM_2_20" ? 1 : tierCapacity(plan.tier)[0];
     if (memberCount < minimum || memberCount > maximum) {
       throw new AppError(409, "MEMBER_CAPACITY_MISMATCH",
         `This plan supports ${minimum} to ${maximum} members; the organization has ${memberCount}`);

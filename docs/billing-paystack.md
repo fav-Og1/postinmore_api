@@ -5,8 +5,8 @@
 `GET /v1/billing/plans` reads active prices from `BillingPlan`. Amounts are integer minor units, and the response includes `checkoutAvailable`; provider plan codes are never returned. Seeded plans have no Paystack code until they are explicitly configured.
 
 1. Apply the billing migration to the intended database with `npm run db:deploy`.
-2. Create matching plans in the Paystack dashboard for each active tier, interval, and currency. Use the catalog's `amountMinor` value as the provider amount.
-3. Set `PAYSTACK_PLAN_CODES_JSON` in the operator's environment to a JSON object keyed by `TIER:INTERVAL:CURRENCY`, for example:
+2. Remove the old plans from the intended Paystack account, then run `npm run billing:create-plans` using a Paystack test secret key. The script creates all nine NGN and nine USD plans in one run and writes the completed `TIER:INTERVAL:CURRENCY` map to `.paystack-plan-codes.generated.json`.
+3. Set `PAYSTACK_PLAN_CODES_JSON` in the operator's environment from that generated map, for example:
 
    ```json
    {
@@ -14,14 +14,10 @@
    }
    ```
 
-   The command accepts either all active catalog rows or all active rows for exactly one currency. This allows configuring the nine NGN plans while leaving USD checkout unavailable. Do not commit this mapping or payment credentials.
+   Do not commit this mapping or payment credentials. The script refuses to overwrite a full 18-plan output or continue past a partial run. If it stops, reconcile the named plan in Paystack before retrying.
 4. Run `npm run billing:configure-plans`. It fetches each selected plan from Paystack, verifies its code, amount, currency, and interval, and updates only those catalog rows in one database transaction. A mismatch prevents all database updates.
 
 Use matching Paystack test keys and test plans in development. Never configure a live plan with test credentials or vice versa.
-
-To provision the nine USD plans in the seeded catalog, set the nine existing NGN codes in `PAYSTACK_PLAN_CODES_JSON`, then run `npm run billing:create-usd-plans`. The command requires a test secret key, creates only missing USD plans concurrently, and saves successful codes (including partial results) to the ignored `.paystack-plan-codes.generated.json` file. If a request has an unknown outcome, reconcile it in Paystack before retrying; the command will not overwrite an existing output file. After verifying the file contains all 18 mappings, load it into `PAYSTACK_PLAN_CODES_JSON` and run `npm run billing:configure-plans`.
-
-To create or reconcile the nine NGN plans in a test account, run `npm run billing:create-ngn-plans`. It checks for matching plans first, creates only missing plans concurrently, and saves returned codes to the same ignored output file. Load the resulting nine-entry map into `PAYSTACK_PLAN_CODES_JSON` and run `npm run billing:configure-plans`; the configuration command updates only those NGN rows.
 
 Set `PAYSTACK_SECRET_KEY` and `PAYMENT_AUTHORIZATION_ENCRYPTION_KEY` before enabling billing. Paystack signs webhook bodies with the Paystack secret key; no separate webhook-signature secret is used. The encryption key must be Base64 for exactly 32 random bytes; back it up securely because it encrypts saved reusable authorizations and subscription-management tokens.
 

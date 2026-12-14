@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { Prisma } from "../../generated/prisma/client.js";
+import { Prisma, type ExternalPlatform } from "../../generated/prisma/client.js";
 import { prisma } from "../../database/prisma.js";
 import { env } from "../../config/env.js";
 import { AppError } from "../../Utils/errors.js";
@@ -73,8 +73,13 @@ export async function listBillingPlans() {
       minMembers,
       maxMembers,
       checkoutAvailable: Boolean(paystackPlanCode),
-      description: `Supports up to ${maxMembers} active organization members; suited to teams of ${minMembers}–${maxMembers}.`,
-      benefits: [
+      description: plan.tier === "SOLO_1" ? "Unlimited social publishing for one member." : `Supports up to ${maxMembers} active organization members; suited to teams of ${minMembers}–${maxMembers}.`,
+      benefits: plan.tier === "SOLO_1" ? [
+        "Unlimited posting to connected social accounts",
+        "One active organization member",
+        "Community and messaging features are not included",
+        "Publishing channels are not included",
+      ] : [
         "Unlimited daily social publishing across connected accounts",
         "Community and messaging management, including supported WhatsApp and Instagram workflows",
         "Access to supported publishing channels",
@@ -97,8 +102,8 @@ export async function getOrganizationSubscription(userId: string, organizationId
   return subscription;
 }
 
-function tierCapacity(tier: "FREE" | "TEAM_1_4" | "TEAM_5_10" | "TEAM_11_20" | "TEAM_21_50" | "TEAM_51_100"): [number, number] {
-  if (tier === "FREE") return [1, 1];
+function tierCapacity(tier: "FREE" | "SOLO_1" | "TEAM_1_4" | "TEAM_5_10" | "TEAM_11_20" | "TEAM_21_50" | "TEAM_51_100"): [number, number] {
+  if (tier === "FREE" || tier === "SOLO_1") return [1, 1];
   if (tier === "TEAM_1_4") return [1, 4];
   if (tier === "TEAM_5_10") return [5, 10];
   if (tier === "TEAM_11_20") return [11, 20];
@@ -107,7 +112,7 @@ function tierCapacity(tier: "FREE" | "TEAM_1_4" | "TEAM_5_10" | "TEAM_11_20" | "
 }
 
 function memberCapacityFor(
-  tier: "FREE" | "TEAM_1_4" | "TEAM_5_10" | "TEAM_11_20" | "TEAM_21_50" | "TEAM_51_100",
+  tier: "FREE" | "SOLO_1" | "TEAM_1_4" | "TEAM_5_10" | "TEAM_11_20" | "TEAM_21_50" | "TEAM_51_100",
   configuredMaximum?: number | null,
 ): number {
   return configuredMaximum ?? tierCapacity(tier)[1];
@@ -145,7 +150,11 @@ export async function assertOrganizationMemberCapacity(
   const paidActive = subscription
     ? isPaidEntitlementActive(subscription.status, subscription.graceEndsAt, new Date(), subscription.currentPeriodEnd)
     : false;
-  const memberCapacity = paidActive && subscription
+  // Free access limits publishing, not collaboration. Paid plans still enforce
+  // their configured seat limit; free organizations can invite any number of
+  // members who can help manage the workspace.
+  if (!paidActive) return;
+  const memberCapacity = subscription
     ? memberCapacityFor(subscription.tier, subscription.plan?.maxMembers)
     : 1;
   const requestedMembers = activeMemberCount + pendingInvitationCount + additionalMembers;
@@ -943,27 +952,55 @@ export async function reserveFreeAllowance(
   organizationId: string,
   operationKey: string,
   allowanceDate: string,
+  platform: ExternalPlatform,
 ) {
-  return prisma.$transaction(async (tx) => {
-    const existing = await tx.usageRecord.findUnique({ where: { organizationId_operationKey: { organizationId, operationKey } } });
-    if (existing) return { allowed: true, reservationId: null, retry: true };
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const existingUsage = await tx.usageRecord.findUnique({ where: { organizationId_operationKey: { organizationId, operationKey } } });
+      if (existingUsage) return { allowed: true, reservationId: null, allowanceDate: existingUsage.allowanceDate, retry: true };
 
-    const reservations = await tx.usageReservation.count({
-      where: { organizationId, allowanceDate, status: "RESERVED" },
-    });
-    if (reservations >= 1) return { allowed: false, reservationId: null, retry: false };
+      const existingReservation = await tx.usageReservation.findUnique({ where: { organizationId_operationKey: { organizationId, operationKey } } });
+      if (existingReservation?.status === "RESERVED") {
+        // A publish reconciliation is the same operation, even if it runs on
+        // a later calendar day. Keep the date on which its allowance was held.
+        if (existingReservation.platform !== platform) {
+          await tx.usageReservation.update({ where: { id: existingReservation.id }, data: { platform } });
+        }
+        return { allowed: true, reservationId: existingReservation.id, allowanceDate: existingReservation.allowanceDate, retry: true };
+      }
 
-    const reservation = await tx.usageReservation.create({
-      data: {
-        organizationId,
-        operationKey,
-        allowanceDate,
-        status: "RESERVED",
-        expiresAt: new Date(Date.now() + 30 * 60 * 1000),
-      },
-    });
-    return { allowed: true, reservationId: reservation.id, retry: false };
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      const [reservations, finalizedUsage] = await Promise.all([
+        tx.usageReservation.count({ where: { organizationId, allowanceDate, platform, status: "RESERVED", expiresAt: { gt: new Date() } } }),
+        tx.usageRecord.count({ where: { organizationId, allowanceDate, platform, action: "SOCIAL_PUBLISH" } }),
+      ]);
+      if (reservations + finalizedUsage >= 1) return { allowed: false, reservationId: null, allowanceDate, retry: false };
+
+      const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
+      if (existingReservation) {
+        const reservation = await tx.usageReservation.update({
+          where: { id: existingReservation.id },
+          data: { allowanceDate, platform, status: "RESERVED", expiresAt, finalizedAt: null },
+        });
+        return { allowed: true, reservationId: reservation.id, allowanceDate: reservation.allowanceDate, retry: false };
+      }
+
+      const reservation = await tx.usageReservation.create({
+        data: { organizationId, operationKey, allowanceDate, platform, status: "RESERVED", expiresAt },
+      });
+      return { allowed: true, reservationId: reservation.id, allowanceDate: reservation.allowanceDate, retry: false };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  } catch (error) {
+    // Concurrent retries of the same publishing job can race between lookup
+    // and insert. Resolve the unique-key winner instead of failing the queue job.
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") throw error;
+    const [usage, reservation] = await Promise.all([
+      prisma.usageRecord.findUnique({ where: { organizationId_operationKey: { organizationId, operationKey } } }),
+      prisma.usageReservation.findUnique({ where: { organizationId_operationKey: { organizationId, operationKey } } }),
+    ]);
+    if (usage) return { allowed: true, reservationId: null, allowanceDate: usage.allowanceDate, retry: true };
+    if (reservation?.status === "RESERVED") return { allowed: true, reservationId: reservation.id, allowanceDate: reservation.allowanceDate, retry: true };
+    throw error;
+  }
 }
 
 export async function finalizeFreeAllowance(
@@ -987,7 +1024,7 @@ export async function finalizeFreeAllowance(
       data: { status: "FINALIZED", finalizedAt: new Date() },
     });
     return tx.usageRecord.create({
-      data: { organizationId, operationKey, allowanceDate, action, metadata },
+      data: { organizationId, operationKey, allowanceDate, action, platform: reservation.platform, metadata },
     });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
@@ -1007,26 +1044,26 @@ export async function evaluateEntitlements(userId: string, organizationId: strin
   });
   if (!organization) throw new AppError(404, "ORGANIZATION_NOT_FOUND", "Organization not found");
   const subscription = await getOrganizationSubscription(userId, organizationId);
-  const memberCount = await prisma.membership.count({ where: { organizationId, status: "ACTIVE" } });
   const ownedOrganizationCount = await prisma.organization.count({ where: { ownerUserId: userId } });
   const paidActive = isPaidEntitlementActive(subscription.status, subscription.graceEndsAt, new Date(), subscription.currentPeriodEnd);
-  const memberCapacity = paidActive ? memberCapacityFor(subscription.tier, subscription.plan?.maxMembers) : 1;
-  if (membership.role === "OWNER" && organization.ownerUserId === userId && memberCount === 1 && (paidActive || ownedOrganizationCount === 1)) {
+  const memberCapacity = paidActive ? memberCapacityFor(subscription.tier, subscription.plan?.maxMembers) : null;
+  const soloPlan = paidActive && subscription.tier === "SOLO_1";
+  if (membership.role === "OWNER" && organization.ownerUserId === userId && !paidActive && ownedOrganizationCount === 1) {
     return {
       tier: paidActive ? subscription.tier : "FREE",
       memberCapacity,
       social: true,
-      communityMessaging: paidActive,
-      publishingPlatforms: paidActive,
-      freeDailyPublishingAllowed: !paidActive,
+      communityMessaging: paidActive && !soloPlan,
+      publishingPlatforms: paidActive && !soloPlan,
+      freeDailyPublishingAllowed: true,
     };
   }
   return {
     tier: paidActive ? subscription.tier : "FREE",
     memberCapacity,
     social: paidActive,
-    communityMessaging: paidActive,
-    publishingPlatforms: paidActive,
+    communityMessaging: paidActive && !soloPlan,
+    publishingPlatforms: paidActive && !soloPlan,
     freeDailyPublishingAllowed: false,
   };
 }
@@ -1044,7 +1081,9 @@ export async function getBillingOverview(userId: string, organizationId: string)
     usage: {
       activeMemberCount,
       memberCapacity: entitlements.memberCapacity,
-      availableMemberSlots: Math.max(0, entitlements.memberCapacity - activeMemberCount),
+      availableMemberSlots: entitlements.memberCapacity === null
+        ? null
+        : Math.max(0, entitlements.memberCapacity - activeMemberCount),
     },
   };
 }

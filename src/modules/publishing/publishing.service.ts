@@ -106,15 +106,18 @@ async function execute(jobId: string) {
     : adapters.get(job.platformAccount.platform);
   if (!adapter) { await prisma.publishingJob.update({ where: { id: job.id }, data: { status: "REQUIRES_MANUAL_ACTION", errorCode: "PROVIDER_NOT_IMPLEMENTED", errorMessage: "This provider is not ready to publish", completedAt: new Date() } }); await releaseXPostCreditByJob(job.id); await aggregateContent(job.contentId, job.organizationId); return; }
   const operationKey = `publishing:${job.id}`;
-  const allowanceDate = dayKey();
+  let allowanceDate = dayKey();
   let reserved = false;
+  let newlyReserved = false;
   if (entitlements.freeDailyPublishingAllowed) {
-    const allowance = await reserveFreeAllowance(job.organizationId, operationKey, allowanceDate);
-    if (!allowance.allowed) { await prisma.publishingJob.update({ where: { id: job.id }, data: { status: "REQUIRES_MANUAL_ACTION", errorCode: "FREE_PUBLISHING_LIMIT_REACHED", errorMessage: "The free daily publishing allowance has been used", completedAt: new Date() } }); await releaseXPostCreditByJob(job.id); await aggregateContent(job.contentId, job.organizationId); return; }
+    const allowance = await reserveFreeAllowance(job.organizationId, operationKey, allowanceDate, job.platformAccount.platform);
+    if (!allowance.allowed) { await prisma.publishingJob.update({ where: { id: job.id }, data: { status: "REQUIRES_MANUAL_ACTION", errorCode: "FREE_PUBLISHING_LIMIT_REACHED", errorMessage: `The free daily ${job.platformAccount.platform} publishing allowance has been used`, completedAt: new Date() } }); await releaseXPostCreditByJob(job.id); await aggregateContent(job.contentId, job.organizationId); return; }
     reserved = Boolean(allowance.reservationId);
+    newlyReserved = reserved && !allowance.retry;
+    allowanceDate = allowance.allowanceDate;
   }
   const claim = await prisma.publishingJob.updateMany({ where: { id: job.id, status: { in: ["PENDING", "SCHEDULED", "AWAITING_CONFIRMATION"] } }, data: { status: "PROCESSING", startedAt: job.startedAt ?? new Date(), attemptCount: { increment: 1 }, lastAttemptAt: new Date() } });
-  if (!claim.count) { if (reserved) await releaseFreeAllowance(job.organizationId, operationKey); return; }
+  if (!claim.count) { if (newlyReserved) await releaseFreeAllowance(job.organizationId, operationKey); return; }
   const attemptNumber = job.attemptCount + 1;
   const attempt = await prisma.publishingAttempt.create({ data: { organizationId: job.organizationId, publishingJobId: job.id, attemptNumber, status: "PROCESSING" } });
   const response = typeof job.platformResponse === "object" && job.platformResponse !== null ? job.platformResponse as Record<string, unknown> : {};
@@ -252,6 +255,7 @@ export async function processPublishingJob(jobId: string) { return execute(jobId
 export async function reconcilePublishingJobs() {
   const now = new Date();
   const jobs = await prisma.publishingJob.findMany({ where: { OR: [{ status: { in: ["PENDING", "SCHEDULED"] }, scheduledAt: { lte: now } }, { status: "PROCESSING", updatedAt: { lt: new Date(now.getTime() - 10 * 60_000) } }, { status: "AWAITING_CONFIRMATION", OR: [{ nextStatusCheckAt: null }, { nextStatusCheckAt: { lte: now } }] }] }, select: { id: true } });
+  if (jobs.length) console.info("Publishing reconciliation sweep found due jobs", { dueJobCount: jobs.length, publishingJobIds: jobs.map(({ id }) => id) });
   for (const job of jobs) {
     await prisma.publishingJob.updateMany({ where: { id: job.id, status: "PROCESSING" }, data: { status: "PENDING", errorCode: "STALE_PROCESSING_RECOVERED" } });
     await enqueuePublishing(job.id, new Date());

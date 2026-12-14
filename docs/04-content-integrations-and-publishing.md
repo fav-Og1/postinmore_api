@@ -22,7 +22,7 @@ Organization integration credentials are encrypted at rest; a member assignment 
 
 Create one delivery job per destination and an aggregate content state. Persist schedule timezone and UTC execution time. Suggested delivery states include draft, awaiting approval, approved, scheduled, queued, publishing, published, partially published, failed, cancelled, and notification required; retain attempt-level outcomes. Idempotency keys prevent duplicate jobs. Workers re-check content version, approval, member authorization, subscription, destination assignment, capability, rate limits, and usage before calling providers. Retry transient errors with bounded exponential backoff and jitter; classify permanent validation, permission, and unsupported errors without retrying.
 
-Free daily usage is reserved and finalized transactionally only when all selected destinations succeed. A retry references the same operation. Multi-destination partial success is retained for recovery but does not qualify as successful free publication.
+Free daily usage is reserved and finalized transactionally per social platform and calendar day. Each destination job consumes only its platform's allowance after that destination publishes successfully; a successful YouTube post does not block Facebook or Instagram. A retry references the same operation. Multi-destination partial success consumes allowances only for destinations that succeeded.
 
 ## Calendar, media, notifications, analytics
 

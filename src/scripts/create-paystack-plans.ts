@@ -3,12 +3,13 @@ import { resolve } from "node:path";
 import { env } from "../config/env.js";
 import { PaystackApiError, PaystackClient, PaystackTransportError } from "../Services/paystack-client.js";
 
-type PlanKey = `${"TEAM_1_4" | "TEAM_5_10" | "TEAM_11_20"}:${"MONTHLY" | "BIANNUALLY" | "ANNUALLY"}:${"NGN" | "USD"}`;
+type PlanKey = `${"SOLO_1" | "TEAM_1_4" | "TEAM_5_10" | "TEAM_11_20"}:${"MONTHLY" | "BIANNUALLY" | "ANNUALLY"}:${"NGN" | "USD"}`;
 type PaystackInterval = "monthly" | "biannually" | "annually";
 type Currency = "NGN" | "USD";
 type PlanSpec = { key: PlanKey; name: string; interval: PaystackInterval; amount: number; currency: Currency };
 
 const tiers = [
+  { tier: "SOLO_1", label: "Solo Social", ngnMonthly: 1_000_000 },
   { tier: "TEAM_1_4", label: "Team 1-4", ngnMonthly: 2_500_000 },
   { tier: "TEAM_5_10", label: "Team 5-10", ngnMonthly: 5_000_000 },
   { tier: "TEAM_11_20", label: "Team 11-20", ngnMonthly: 10_000_000 },
@@ -29,12 +30,14 @@ function discountedAmount(monthlyAmount: number, months: number, discountBasisPo
 }
 
 const plans: PlanSpec[] = tiers.flatMap(({ tier, label, ngnMonthly }) => intervals.flatMap(({ interval, paystackInterval, months, discountBasisPoints }) => {
+  if (tier === "SOLO_1" && interval !== "MONTHLY") return [];
   const ngnAmount = discountedAmount(ngnMonthly, months, discountBasisPoints);
   const usdAmount = Math.round(ngnAmount / USD_NGN_MINOR_RATE);
-  return ([
+  const priced = ([
     { key: `${tier}:${interval}:NGN`, name: `${label} ${interval === "BIANNUALLY" ? "Biannual" : interval === "ANNUALLY" ? "Annual" : "Monthly"} NGN`, interval: paystackInterval, amount: ngnAmount, currency: "NGN" },
     { key: `${tier}:${interval}:USD`, name: `${label} ${interval === "BIANNUALLY" ? "Biannual" : interval === "ANNUALLY" ? "Annual" : "Monthly"} USD`, interval: paystackInterval, amount: usdAmount, currency: "USD" },
   ] satisfies PlanSpec[]);
+  return tier === "SOLO_1" ? priced.filter((plan) => plan.currency === "NGN") : priced;
 }));
 
 function formatCodes(codes: Map<PlanKey, string>): string {

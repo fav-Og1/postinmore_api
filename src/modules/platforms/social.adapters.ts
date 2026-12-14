@@ -131,7 +131,9 @@ class TikTokAdapter implements PlatformAdapter {
     const media = input.media[0]!;
     const bytes = await storageProvider.readObject(media.storageBucket, media.storageKey);
     const chunkSize = Math.min(10 * 1024 * 1024, bytes.byteLength);
-    const count = Math.ceil(bytes.byteLength / chunkSize);
+    // TikTok defines total_chunk_count as floor(video_size / chunk_size).
+    // Any trailing bytes belong to the final chunk (up to 128 MB total).
+    const count = Math.max(1, Math.floor(bytes.byteLength / chunkSize));
     const creatorResult = await jsonRequest("https://open.tiktokapis.com/v2/post/publish/creator_info/query/", { method: "POST", headers: { authorization: `Bearer ${input.accessToken}`, "content-type": "application/json" }, body: "{}" });
     const creatorInfo = creatorResult.body.data as Json | undefined;
     const visibilityOptions = Array.isArray(creatorInfo?.privacy_level_options) ? creatorInfo.privacy_level_options.filter((value): value is string => typeof value === "string") : [];
@@ -149,10 +151,11 @@ class TikTokAdapter implements PlatformAdapter {
     try {
       for (let index = 0; index < count; index += 1) {
         const start = index * chunkSize;
-        const chunk = bytes.subarray(start, Math.min(bytes.byteLength, start + chunkSize));
-        const end = start + chunk.byteLength - 1;
-        const response = await fetch(uploadUrl, { method: "PUT", headers: { "content-type": media.mimeType, "content-length": String(chunk.byteLength), "content-range": `bytes ${start}-${end}/${bytes.byteLength}` }, body: Buffer.from(chunk), signal: AbortSignal.timeout(120_000) });
-        if (!response.ok) throw new ProviderOperationError(`TIKTOK_UPLOAD_HTTP_${response.status}`, "TikTok rejected a video upload chunk", response.status === 429 || response.status >= 500, true);
+        const chunkEndExclusive = index === count - 1 ? bytes.byteLength : Math.min(bytes.byteLength, start + chunkSize);
+        const uploadChunk = bytes.subarray(start, chunkEndExclusive);
+        const end = start + uploadChunk.byteLength - 1;
+        const response = await fetch(uploadUrl, { method: "PUT", headers: { "content-type": media.mimeType, "content-length": String(uploadChunk.byteLength), "content-range": `bytes ${start}-${end}/${bytes.byteLength}` }, body: Buffer.from(uploadChunk), signal: AbortSignal.timeout(120_000) });
+        if (!response.ok) throw new ProviderOperationError(`TIKTOK_UPLOAD_HTTP_${response.status}`, "TikTok rejected a video upload chunk", response.status === 429 || response.status >= 500, true, { operation: "FILE_UPLOAD_CHUNK", httpStatus: response.status, chunkIndex: index + 1, chunkCount: count, chunkBytes: uploadChunk.byteLength, stage: "UPLOAD" });
       }
     } catch (error) {
       if (error instanceof ProviderOperationError) throw error;
@@ -191,6 +194,7 @@ class YouTubeAdapter implements PlatformAdapter {
     const first = errors[0];
     const reason = typeof first?.reason === "string" ? first.reason : typeof error?.status === "string" ? error.status : "UNKNOWN";
     const message = typeof error?.message === "string" ? error.message.slice(0, 500) : "YouTube returned an error without a message";
+    console.error("YouTube API operation failed", { operation, httpStatus: response.status, providerReason: reason, providerMessage: message, youtubeVideoId: videoId ?? null, stage: operation === "videos.insert" ? "UPLOAD" : "RECONCILIATION", quotaScope: reason.toLowerCase().includes("quota") ? "GOOGLE_CLOUD_PROJECT_OR_API_CREDENTIALS" : undefined });
     return new ProviderOperationError(`YOUTUBE_${operation.toUpperCase()}_HTTP_${response.status}`, `YouTube ${operation} failed (${reason}): ${message}`, response.status === 429 || response.status >= 500, false, { operation, httpStatus: response.status, providerReason: reason, providerMessage: message, youtubeVideoId: videoId ?? null, stage: operation === "videos.insert" ? "UPLOAD" : "RECONCILIATION" });
   }
   async publish(input: ProviderPublishInput): Promise<ProviderPublishResult> {
@@ -221,6 +225,7 @@ class YouTubeAdapter implements PlatformAdapter {
     if (!response.ok) throw await this.youtubeError(response, "videos.insert", undefined, body);
     if (typeof body.id !== "string") throw new ProviderOperationError("YOUTUBE_VIDEO_ID_MISSING", "YouTube did not return a video ID", false, true);
     await input.persistExternalMediaId?.(body.id);
+    console.info("YouTube accepted video upload; awaiting processing confirmation", { publishingJobId: input.publishingJobId, platformAccountId: input.platformAccountId, youtubeVideoId: body.id, statusCheckInSeconds: 60 });
     return { status: "AWAITING_CONFIRMATION", externalMediaId: body.id, externalPostId: body.id, externalPostUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(body.id)}`, linkStatus: "PENDING", nextStatusCheckAt: new Date(Date.now() + 60_000), platformResponse: { videoId: body.id } };
   }
   async reconcile(input: ProviderPublishInput): Promise<ProviderPublishResult> {
@@ -237,6 +242,7 @@ class YouTubeAdapter implements PlatformAdapter {
     if (!video) throw new ProviderOperationError("YOUTUBE_VIDEO_NOT_FOUND", "YouTube did not return the uploaded video", true);
     const status = video.status as Json | undefined;
     const processing = video.processingDetails as Json | undefined;
+    console.info("YouTube video status reconciled", { publishingJobId: input.publishingJobId, platformAccountId: input.platformAccountId, youtubeVideoId: input.externalMediaId, uploadStatus: status?.uploadStatus ?? null, processingStatus: processing?.processingStatus ?? null });
     if (status?.uploadStatus === "processed" || processing?.processingStatus === "succeeded") return { status: "PUBLISHED", externalPostId: input.externalMediaId, externalMediaId: input.externalMediaId, externalPostUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(input.externalMediaId)}`, linkStatus: "AVAILABLE", platformResponse: { uploadStatus: status?.uploadStatus ?? null, processingStatus: processing?.processingStatus ?? null } };
     if (status?.uploadStatus === "failed" || status?.uploadStatus === "rejected") throw new ProviderOperationError("YOUTUBE_PROCESSING_FAILED", "YouTube rejected the uploaded video during processing", false);
     return { status: "AWAITING_CONFIRMATION", externalPostId: input.externalMediaId, externalMediaId: input.externalMediaId, linkStatus: "PENDING", nextStatusCheckAt: new Date(Date.now() + 60_000), platformResponse: { uploadStatus: status?.uploadStatus ?? "uploaded" } };

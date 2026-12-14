@@ -159,11 +159,12 @@ export async function createContentDraft(
   if (accounts.length !== uniqueAccountIds.length) {
     throw new AppError(400, "INVALID_DESTINATION", "One or more publishing destinations are unavailable in this organization");
   }
-  if (accounts.some((account) => ["TELEGRAM", "DISCORD", "WHATSAPP", "LINE", "KAKAOTALK", "ZALO"].includes(account.platform))) {
+  const communityPlatforms = new Set(["TELEGRAM", "DISCORD", "WHATSAPP", "LINE", "KAKAOTALK", "ZALO"]);
+  if (!entitlements.communityMessaging && accounts.some((account) => communityPlatforms.has(account.platform))) {
     throw new AppError(403, "SUBSCRIPTION_ENTITLEMENT_REQUIRED", "Community and messaging destinations require a paid subscription");
   }
   const publishingPlatforms = new Set(["REDDIT", "WORDPRESS", "GHOST", "DEV_COMMUNITY", "MEDIUM", "SUBSTACK", "NAVER_CAFE"]);
-  if (entitlements.tier === "FREE" && accounts.some((account) => publishingPlatforms.has(account.platform))) {
+  if (!entitlements.publishingPlatforms && accounts.some((account) => publishingPlatforms.has(account.platform))) {
     throw new AppError(403, "SUBSCRIPTION_ENTITLEMENT_REQUIRED", "Publishing platform destinations require a paid subscription");
   }
   const assignedIds = await prisma.destinationAssignment.findMany({
@@ -319,6 +320,7 @@ function exposeDestinationPostUrls<T extends {
       const latest = jobs.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
       return {
         ...destination,
+        latestPostUrl: latest?.externalPostUrl ?? null,
         latestPublishedPostUrl: latestPublished?.externalPostUrl ?? null,
         publicationLinkStatus: latest?.linkStatus ?? null,
       };
@@ -369,7 +371,11 @@ export async function listContent(
   } else {
     await requireContentAccess(userId, organizationId, "VIEW_CONTENT");
   }
-  const personalScope: Prisma.ContentWhereInput = canViewOrganization ? {} : { createdById: userId };
+  // The library and its summary are personal views. Other views can widen to
+  // organization scope for owners/admins and members with explicit visibility.
+  const personalScope: Prisma.ContentWhereInput = options.view === "library" || !canViewOrganization
+    ? { createdById: userId }
+    : {};
   const where: Prisma.ContentWhereInput = { organizationId, ...personalScope };
   if (options.status) where.status = options.status;
   if (options.view === "approvals") where.approvals = { some: { status: "PENDING", ...(canReviewApprovals ? {} : { submittedById: userId }) } };
@@ -393,7 +399,7 @@ export async function listContent(
       { completedAt: { gte: options.from, lt: options.toExclusive } },
     ] } };
   }
-  const [rows, total, grouped, pendingApproval, scheduled, publishedJobs, failedJobs, manualJobs] = await Promise.all([
+  const [rows, total, grouped, attentionContent] = await Promise.all([
     options.view === "library"
       ? prisma.content.findMany({
         where,
@@ -422,11 +428,16 @@ export async function listContent(
       }),
     prisma.content.count({ where }),
     options.view === "approvals" ? Promise.resolve([] as Array<{ status: ContentStatus; _count: { _all: number } }>) : prisma.content.groupBy({ by: ["status"], where: { organizationId, ...personalScope }, _count: { _all: true } }),
-    options.view === "approvals" ? Promise.resolve(0) : prisma.contentApproval.count({ where: { organizationId, ...(canViewOrganization ? {} : { submittedById: userId }), status: "PENDING" } }),
-    options.view === "approvals" ? Promise.resolve(0) : prisma.publishingJob.count({ where: { organizationId, ...(canViewOrganization ? {} : { requestedById: userId }), status: { in: ["PENDING", "SCHEDULED", "PROCESSING", "AWAITING_CONFIRMATION"] } } }),
-    options.view === "approvals" ? Promise.resolve(0) : prisma.publishingJob.count({ where: { organizationId, ...(canViewOrganization ? {} : { requestedById: userId }), status: "PUBLISHED" } }),
-    options.view === "approvals" ? Promise.resolve(0) : prisma.publishingJob.count({ where: { organizationId, ...(canViewOrganization ? {} : { requestedById: userId }), status: "FAILED" } }),
-    options.view === "approvals" ? Promise.resolve(0) : prisma.publishingJob.count({ where: { organizationId, ...(canViewOrganization ? {} : { requestedById: userId }), status: "REQUIRES_MANUAL_ACTION" } }),
+    options.view === "approvals" ? Promise.resolve(0) : prisma.content.count({
+      where: {
+        organizationId,
+        ...personalScope,
+        OR: [
+          { status: { in: ["FAILED", "PARTIALLY_PUBLISHED"] } },
+          { publishingJobs: { some: { status: "REQUIRES_MANUAL_ACTION" } } },
+        ],
+      },
+    }),
   ]);
   const hasMore = rows.length > options.limit;
   const items = rows.slice(0, options.limit);
@@ -481,11 +492,11 @@ export async function listContent(
     summary: {
       totalContent: options.view === "approvals" ? total : Object.values(counts).reduce((sum, count) => sum + count, 0),
       drafts: counts.DRAFT ?? 0,
-      pendingApproval: options.view === "approvals" ? total : pendingApproval,
-      scheduled,
-      published: publishedJobs,
-      failed: failedJobs,
-      needsAttention: (counts.FAILED ?? 0) + manualJobs,
+      pendingApproval: options.view === "approvals" ? total : counts.AWAITING_REVIEW ?? 0,
+      scheduled: counts.SCHEDULED ?? 0,
+      published: counts.PUBLISHED ?? 0,
+      failed: counts.FAILED ?? 0,
+      needsAttention: attentionContent,
     },
   };
 }
@@ -500,12 +511,26 @@ export async function getContent(userId: string, organizationId: string, content
       destinations: { include: { platformAccount: { select: { id: true, platform: true, displayName: true } } } },
       media: { orderBy: { position: "asc" }, include: { mediaAsset: { select: { id: true, originalFilename: true, mimeType: true, status: true, processingStatus: true, processingError: true, width: true, height: true, durationSeconds: true, variants: { where: { variantType: "THUMBNAIL" }, take: 1, select: { storageBucket: true, storageKey: true } } } } } },
       versions: { orderBy: { version: "desc" } },
-      publishingJobs: { orderBy: { createdAt: "desc" } },
+      publishingJobs: { orderBy: { createdAt: "desc" }, include: { contentVersion: { select: { id: true, version: true } } } },
       approvals: { include: { decisions: { orderBy: { createdAt: "desc" } } }, orderBy: { submittedAt: "desc" } },
     },
   });
   if (!content) throw new AppError(404, "CONTENT_NOT_FOUND", "The content item was not found");
-  return exposeContentUrls(content);
+  const exposed = await exposeContentUrls(content);
+  return {
+    ...exposed,
+    versionState: {
+      currentVersion: content.currentVersion,
+      approvedVersion: content.approvedVersion,
+      isCurrentVersionApproved: content.approvedVersion === content.currentVersion,
+    },
+    publishingJobs: exposed.publishingJobs.map((job) => ({
+      ...job,
+      version: job.contentVersion.version,
+      isCurrentVersion: job.contentVersion.version === content.currentVersion,
+      isApprovedVersion: job.contentVersion.version === content.approvedVersion,
+    })),
+  };
 }
 
 type ApprovalRule = { submitterMembershipIds: string[]; categories: string[]; platformAccountIds: string[]; required: boolean; reviewerMembershipIds: string[] };

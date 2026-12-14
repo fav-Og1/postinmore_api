@@ -287,6 +287,7 @@ export async function processMediaAsset(assetId: string, organizationId: string)
   if (!asset) return;
   const claimed = await prisma.mediaAsset.updateMany({ where: { id: asset.id, status: "READY", processingStatus: { in: ["QUEUED", "FAILED"] } }, data: { processingStatus: "PROCESSING", processingError: null } });
   if (!claimed.count) return;
+  console.info("Media derivative processing started", { assetId, organizationId, resourceType: asset.resourceType, mimeType: asset.mimeType, fileSize: Number(asset.fileSize), ffprobeConfigured: env.FFPROBE_PATH, ffmpegConfigured: env.FFMPEG_PATH });
   let tempDir: string | undefined;
   try {
     tempDir = await mkdtemp(`${tmpdir()}/media-${asset.id}-`);
@@ -339,10 +340,15 @@ export async function processMediaAsset(assetId: string, organizationId: string)
       });
       return true;
     });
-    if (retained) await publishRealtimeEvent(organizationId, "media.status.changed", { assetId, status: "READY", processingStatus: "READY", width, height, durationSeconds });
+    if (retained) {
+      console.info("Media derivative processing completed", { assetId, organizationId, resourceType: asset.resourceType, width, height, durationSeconds, thumbnailMimeType: thumbType, thumbnailBytes: thumbnail.byteLength });
+      await publishRealtimeEvent(organizationId, "media.status.changed", { assetId, status: "READY", processingStatus: "READY", width, height, durationSeconds });
+    }
     if (!retained) await storageProvider.deleteObjects(asset.storageBucket, [thumbKey]);
   } catch (error) {
-    await prisma.mediaAsset.updateMany({ where: { id: asset.id, organizationId, status: "READY", processingStatus: "PROCESSING" }, data: { processingStatus: "FAILED", processingError: error instanceof Error ? error.message.slice(0, 1000) : "MEDIA_PROCESSING_FAILED" } });
+    const cause = error instanceof Error ? error : new Error(String(error));
+    console.error("Media derivative processing failed", { assetId, organizationId, resourceType: asset.resourceType, mimeType: asset.mimeType, stage: asset.resourceType === "VIDEO" ? "FFPROBE_OR_FFMPEG_OR_STORAGE" : "IMAGE_DERIVATIVE_OR_STORAGE", ffprobeConfigured: env.FFPROBE_PATH, ffmpegConfigured: env.FFMPEG_PATH, errorName: cause.name, errorMessage: cause.message, stack: cause.stack });
+    await prisma.mediaAsset.updateMany({ where: { id: asset.id, organizationId, status: "READY", processingStatus: "PROCESSING" }, data: { processingStatus: "FAILED", processingError: cause.message.slice(0, 1000) || "MEDIA_PROCESSING_FAILED" } });
     await publishRealtimeEvent(organizationId, "media.status.changed", { assetId, status: "READY", processingStatus: "FAILED" });
     throw error;
   } finally {

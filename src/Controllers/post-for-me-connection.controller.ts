@@ -1,11 +1,13 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
+import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { env } from "../config/env.js";
 import { requireIdentity } from "../Middlewares/authenticate.js";
 import { getOrganizationId } from "../Middlewares/organization-context.js";
 import { getPlatformConnectionResultUrl } from "../config/platform-connection-redirect.js";
 import { AppError } from "../Utils/errors.js";
 import { parseBody } from "../Utils/validation.js";
-import { beginPostForMeConnection, disconnectPlatformAccount, receivePostForMeCallback } from "../modules/platforms/post-for-me-connections.service.js";
+import { beginPostForMeConnection, disconnectPlatformAccount, receivePostForMeCallback, receivePostForMeWebhook } from "../modules/platforms/post-for-me-connections.service.js";
 
 async function beginConnection(request: FastifyRequest, reply: FastifyReply, network: "facebook" | "instagram") {
   const identity = await requireIdentity(request);
@@ -13,6 +15,7 @@ async function beginConnection(request: FastifyRequest, reply: FastifyReply, net
 }
 
 export const beginFacebookConnectionController = (request: FastifyRequest, reply: FastifyReply) => beginConnection(request, reply, "facebook");
+
 export const beginInstagramConnectionController = (request: FastifyRequest, reply: FastifyReply) => beginConnection(request, reply, "instagram");
 
 export async function postForMeCallbackController(request: FastifyRequest, reply: FastifyReply) {
@@ -25,6 +28,21 @@ export async function postForMeCallbackController(request: FastifyRequest, reply
     const platform = query.provider?.toLowerCase() === "instagram" ? "instagram" : "facebook";
     return reply.redirect(getPlatformConnectionResultUrl(platform, "failed", error instanceof AppError ? error.code : "POST_FOR_ME_CONNECTION_FAILED"));
   }
+}
+
+export async function postForMeWebhookController(request: FastifyRequest, reply: FastifyReply) {
+  const configuredSecret = env.POST_FOR_ME_WEBHOOK_SECRET;
+  if (!configuredSecret) return reply.code(503).send({ error: "Post for Me webhook is not configured" });
+  const supplied = request.headers["post-for-me-webhook-secret"];
+  const suppliedSecret = Array.isArray(supplied) ? supplied[0] ?? "" : supplied ?? "";
+  const expectedBuffer = Buffer.from(configuredSecret);
+  const suppliedBuffer = Buffer.from(suppliedSecret);
+  if (expectedBuffer.length !== suppliedBuffer.length || !timingSafeEqual(expectedBuffer, suppliedBuffer)) {
+    return reply.code(401).send({ error: "Invalid webhook secret" });
+  }
+  const payload = z.object({ event_type: z.unknown(), data: z.unknown() }).passthrough().safeParse(request.body);
+  if (!payload.success) return reply.code(400).send({ error: "Invalid Post for Me webhook payload" });
+  return reply.send(await receivePostForMeWebhook({ eventType: payload.data.event_type, data: payload.data.data }));
 }
 
 export async function disconnectPlatformAccountController(request: FastifyRequest, reply: FastifyReply) {

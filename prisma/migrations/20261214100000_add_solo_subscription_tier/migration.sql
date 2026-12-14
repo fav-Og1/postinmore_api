@@ -1,0 +1,1 @@
+ALTER TYPE "SubscriptionTier" ADD VALUE 'SOLO_1' BEFORE 'TEAM_1_4';

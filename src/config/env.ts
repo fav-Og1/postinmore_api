@@ -1,8 +1,12 @@
 import "dotenv/config";
+import { createRequire } from "node:module";
 import { z } from "zod";
 import { getOAuthRedirectUri } from "./oauth-redirect.js";
 
 const DEFAULT_API_BASE_URL = "https://footer-task-relight.ngrok-free.dev";
+const require = createRequire(import.meta.url);
+const bundledFfmpegPath = require("ffmpeg-static") as string | null;
+const bundledFfprobePath = (require("ffprobe-static") as { path?: string }).path;
 
 const nodeEnv =
   process.env.NODE_ENV === "production"
@@ -107,6 +111,10 @@ const normalizedEnv = {
     process.env.POST_FOR_ME_CALLBACK_URL ||
     `${paystackBaseUrl}/v1/platform-connections/post-for-me/callback`,
 
+  POST_FOR_ME_WEBHOOK_URL:
+    process.env.POST_FOR_ME_WEBHOOK_URL ||
+    `${paystackBaseUrl}/v1/platform-connections/post-for-me/webhook`,
+
   PAYSTACK_CALLBACK_URL:
     process.env.PAYSTACK_CALLBACK_URL ||
     `${paystackBaseUrl}/v1/billing/checkout/callback`,
@@ -141,8 +149,8 @@ const envSchema = z.object({
   MEDIA_MAX_FILE_SIZE_BYTES: z.coerce.number().int().positive().default(536_870_912),
   MEDIA_ORGANIZATION_QUOTA_BYTES: z.coerce.number().int().positive().default(5_368_709_120),
   MEDIA_UNUSED_RETENTION_HOURS: z.coerce.number().int().min(1).max(720).default(24),
-  FFMPEG_PATH: z.string().default("ffmpeg"),
-  FFPROBE_PATH: z.string().default("ffprobe"),
+  FFMPEG_PATH: z.string().default(bundledFfmpegPath || "ffmpeg"),
+  FFPROBE_PATH: z.string().default(bundledFfprobePath || "ffprobe"),
   JWT_ACCESS_SECRET: z.string().min(32),
   JWT_REFRESH_SECRET: z.string().min(32),
   OTP_HASHING_SECRET: z.string().min(32),
@@ -186,6 +194,8 @@ const envSchema = z.object({
   X_OAUTH_CLIENT_SECRET: z.string().default(""),
   X_CHANNEL_OAUTH_REDIRECT_URI: z.string().url(),
   POST_FOR_ME_CALLBACK_URL: z.string().url(),
+  POST_FOR_ME_WEBHOOK_URL: z.string().url(),
+  POST_FOR_ME_WEBHOOK_SECRET: z.string().default(""),
   POST_FOR_ME_API_BASE_URL: z.string().url().default("https://api.postforme.dev"),
   POST_FOR_ME_API_KEY: z.string().default(""),
 });

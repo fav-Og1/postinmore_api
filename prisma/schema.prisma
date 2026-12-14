@@ -182,6 +182,7 @@ enum NotificationType {
 
 enum SubscriptionTier {
   FREE
+  SOLO_1
   TEAM_1_4
   TEAM_5_10
   TEAM_11_20
@@ -1156,6 +1157,7 @@ model UsageReservation {
   id             String               @id @default(uuid()) @db.Uuid
   organizationId String               @db.Uuid
   operationKey   String               @db.VarChar(255)
+  platform       ExternalPlatform?
   allowanceDate  String               @db.Char(10)
   status         UsageReservationStatus @default(RESERVED)
   expiresAt      DateTime             @db.Timestamptz(3)
@@ -1165,7 +1167,7 @@ model UsageReservation {
   organization   Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@unique([organizationId, operationKey])
-  @@index([organizationId, allowanceDate, status])
+  @@index([organizationId, allowanceDate, platform, status])
   @@index([expiresAt, status])
 }
 
@@ -1174,12 +1176,13 @@ model UsageRecord {
   organizationId String       @db.Uuid
   operationKey   String       @db.VarChar(255)
   action         String       @db.VarChar(100)
+  platform       ExternalPlatform?
   allowanceDate  String       @db.Char(10)
   metadata       Json?
   createdAt      DateTime     @default(now()) @db.Timestamptz(3)
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@unique([organizationId, operationKey])
-  @@index([organizationId, allowanceDate, createdAt])
+  @@index([organizationId, allowanceDate, platform, createdAt])
   @@index([organizationId, action, createdAt])
 }

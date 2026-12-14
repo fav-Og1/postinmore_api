@@ -50,6 +50,7 @@ export async function sendOrganizationInvitation(input: {
     subject: `Invitation to join ${input.organizationName}`,
     text: `${input.invitedByName} invited you to join ${input.organizationName}.\n\nAccept the invitation: ${input.inviteUrl}\n\nThis invitation expires in ${input.expiresInHours} hours. If you did not expect it, you can ignore this message.`,
   });
+  console.log(error)
   if (error) throw new AppError(503, "EMAIL_DELIVERY_FAILED", "Email delivery failed. Please try again later");
 }
 

@@ -26,6 +26,18 @@ export class PostForMeClient {
     return value.url;
   }
 
+  async createAccountCreatedWebhook(url: string) {
+    const result = await this.request("/v1/webhooks", {
+      method: "POST",
+      body: JSON.stringify({ url, event_types: ["social.account.created"] }),
+    });
+    const value = (result.data && typeof result.data === "object" ? result.data : result) as Json;
+    if (typeof value.secret !== "string" || !value.secret) {
+      throw new ProviderOperationError("POST_FOR_ME_WEBHOOK_SECRET_MISSING", "Post for Me did not return a webhook secret", false);
+    }
+    return { id: typeof value.id === "string" ? value.id : undefined, secret: value.secret };
+  }
+
   async getSocialAccounts(ids: string[]) {
     const params = new URLSearchParams();
     for (const id of ids) params.append("id", id);

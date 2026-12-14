@@ -21,7 +21,7 @@ export async function listBillingPlansController(_request: FastifyRequest, reply
       name: "Free",
       minMembers: 1,
       maxMembers: 1,
-      benefits: ["One successful daily post across the owner's connected social accounts"],
+      benefits: ["One successful daily post per social platform across the owner's connected accounts"],
       unavailable: ["Community and messaging management", "Publishing channel management"],
       checkoutAvailable: false,
     },

@@ -5,16 +5,16 @@
 `GET /v1/billing/plans` reads active prices from `BillingPlan`. Amounts are integer minor units, and the response includes `checkoutAvailable`; provider plan codes are never returned. Seeded plans have no Paystack code until they are explicitly configured.
 
 1. Apply the billing migration to the intended database with `npm run db:deploy`.
-2. Remove the old plans from the intended Paystack account, then run `npm run billing:create-plans` using a Paystack test secret key. The script creates all nine NGN and nine USD plans in one run and writes the completed `TIER:INTERVAL:CURRENCY` map to `.paystack-plan-codes.generated.json`.
+2. Remove obsolete plans from the intended Paystack account, then run `npm run billing:create-plans`. The script creates 18 plans (three seat bands, three intervals, and two currencies): ₦25,000 monthly for 1–4 members, ₦50,000 for 5–10, and ₦100,000 for 11–20. Six-month and annual prices include the 5% discount. It writes the completed `TIER:INTERVAL:CURRENCY` map to `.paystack-plan-codes.generated.json`.
 3. Set `PAYSTACK_PLAN_CODES_JSON` in the operator's environment from that generated map, for example:
 
    ```json
    {
-     "TEAM_2_20:MONTHLY:NGN": "PLN_example"
+     "TEAM_1_4:MONTHLY:NGN": "PLN_example"
    }
    ```
 
-   Do not commit this mapping or payment credentials. The script refuses to overwrite a full 18-plan output or continue past a partial run. If it stops, reconcile the named plan in Paystack before retrying.
+   Do not commit this mapping or payment credentials. The script saves successful codes as it goes, continues after definite rejections such as unsupported USD, and resumes by verifying and skipping saved plans. Unknown request outcomes require reconciliation before retrying.
 4. Run `npm run billing:configure-plans`. It fetches each selected plan from Paystack, verifies its code, amount, currency, and interval, and updates only those catalog rows in one database transaction. A mismatch prevents all database updates.
 
 Use matching Paystack test keys and test plans in development. Never configure a live plan with test credentials or vice versa.

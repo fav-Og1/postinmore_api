@@ -1,0 +1,20 @@
+{
+  "codes": {
+    "TEAM_1_4:ANNUALLY:NGN": "PLN_zxnlsz6hhw2xgeb",
+    "TEAM_1_4:BIANNUALLY:NGN": "PLN_5dh2obljaff2nt8",
+    "TEAM_1_4:MONTHLY:NGN": "PLN_umqom9un4ded3n7",
+    "TEAM_11_20:ANNUALLY:NGN": "PLN_d2tp83zggw5scua",
+    "TEAM_11_20:BIANNUALLY:NGN": "PLN_wshbc65w0os8x4j",
+    "TEAM_11_20:MONTHLY:NGN": "PLN_2d409begfh8dmg3",
+    "TEAM_21_50:ANNUALLY:NGN": "PLN_s1mfvki2wihe583",
+    "TEAM_21_50:BIANNUALLY:NGN": "PLN_arpo1nz0j9jbrer",
+    "TEAM_21_50:MONTHLY:NGN": "PLN_ou2xr1jfzc3rq2z",
+    "TEAM_5_10:ANNUALLY:NGN": "PLN_hwh0b7d4bl9uoj7",
+    "TEAM_5_10:BIANNUALLY:NGN": "PLN_mhmpwut72qudoc9",
+    "TEAM_5_10:MONTHLY:NGN": "PLN_7zsv4tennwjttpo",
+    "TEAM_51_100:ANNUALLY:NGN": "PLN_ckjk0k7wy2lza9f",
+    "TEAM_51_100:BIANNUALLY:NGN": "PLN_2z7b9wimw1txwjj",
+    "TEAM_51_100:MONTHLY:NGN": "PLN_bc5qxaggtxj51nx"
+  },
+  "uncertainKeys": []
+}

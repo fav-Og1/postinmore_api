@@ -1,6 +1,6 @@
 # 01. Product Scope and Requirement Map
 
-**Source references:** Master Backend Prompt §§1–5, 11–12, 23–25; Paystack Prompt §§1–2, 11–12, 23–25.
+**Source references:** Master Backend Prompt Â§Â§1â€“5, 11â€“12, 23â€“25; Paystack Prompt Â§Â§1â€“2, 11â€“12, 23â€“25.
 
 ## Product outcome
 
@@ -11,8 +11,7 @@ An organization-based SaaS prepares content once, applies destination-specific v
 - An organization is the tenant and owns its business data. Membership models permit a user to belong to multiple organizations.
 - A destination/account connection is owned by the organization; assignment to a member is operational responsibility. A member may hold at most one active destination assignment per platform while one external account is not assigned to multiple members by default.
 - The free tier is owner-only and allows one fully successful feed publication across the owner's connected social accounts per calendar day. It excludes community and messaging management and publishing-channel management. A partially successful multi-destination post does not consume the allowance; retries of that operation do not consume additional allowance. Reservation/finalization must be transaction-safe.
-- Paid team bands are 2–20, 21–50, and 51–100 members; monthly, six-month, and annual cycles. No prices are invented. Plans and entitlements are configurable records.
-- Paid team bands are 1–20, 21–50, and 51–100 active members. An individual can start on the 1–20 plan and invite members later. Paid plans include unlimited social publishing, supported community/messaging workflows, publishing channels, and organization review/approval workflows.
+- Paid team bands are 1â€“4, 5â€“10, 11â€“20, 21â€“50, and 51â€“100 active members. The former 1â€“20 price and entitlements are retained across the 1â€“4, 5â€“10, and 11â€“20 bands. Paid plans include unlimited social publishing, supported community/messaging workflows, publishing channels, and organization review/approval workflows.
 - X API billing is pay-per-use, not an X subscription. A member connects their own X account; organization billing managers can fund the shared organization X credit wallet for member publishing. Meter each X post at its applicable rate and expose purchase and usage line items.
 - Publishing requires server-side checks of organization, active subscription/capacity, member permission, destination assignment, verification, category entitlement, platform capability, and usage/spending limits.
 - Publication status must distinguish direct success, scheduled, notification-assisted/manual, unsupported, partial, and failed outcomes. A manual handoff is never called published without authorized confirmation.

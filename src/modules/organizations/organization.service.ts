@@ -6,7 +6,7 @@ import { requireOrganizationMember, requireRole } from "../../Middlewares/organi
 import { env } from "../../config/env.js";
 import { assertOrganizationMemberCapacity, isPaidEntitlementActive } from "../billing/billing.service.js";
 import { sendOrganizationInvitation } from "../identity/email.service.js";
-import { canTransferOwnership, canRevokeMembership, hasOneAccountPerPlatform } from "./access-policy.js";
+import { canTransferOwnership, canRevokeMembership, hasOneAccountPerPlatform, describeMembershipAccess } from "./access-policy.js";
 import { hashInvitationToken } from "./invitation-token.js";
 import { lockMemberPlatformSlot } from "../platforms/member-connection.service.js";
 
@@ -25,10 +25,21 @@ export async function listOrganizations(userId: string) {
     select: {
       id: true,
       role: true,
-      organization: { select: { id: true, name: true, timezone: true, createdAt: true } },
+      permissions: true,
+      categoryRoles: true,
+      userId: true,
+      organization: { select: { id: true, name: true, timezone: true, createdAt: true, ownerUserId: true } },
     },
   });
-  return memberships.map(({ id: membershipId, role, organization }) => ({ membershipId, role, ...organization }));
+  return memberships.map(({ id: membershipId, role, permissions, categoryRoles, userId: memberUserId, organization }) => ({
+    id: organization.id,
+    name: organization.name,
+    timezone: organization.timezone,
+    createdAt: organization.createdAt,
+    membershipId,
+    role,
+    membership: describeMembershipAccess({ membershipRole: role, isOrganizationOwner: organization.ownerUserId === userId, permissions, categoryRoles }, membershipId, organization.id, memberUserId),
+  }));
 }
 
 export async function createOrganization(
@@ -76,12 +87,15 @@ export async function createOrganization(
 
 export async function getOrganization(userId: string, organizationId: string) {
   const membership = await requireOrganizationMember(userId, organizationId);
+  const grants = await prisma.membership.findUnique({ where: { id: membership.id }, include: { permissions: true, categoryRoles: true } });
   const organization = await prisma.organization.findUnique({
     where: { id: organizationId },
     select: { id: true, name: true, timezone: true, createdAt: true },
   });
   if (!organization) throw new AppError(404, "ORGANIZATION_NOT_FOUND", "Organization not found");
-  return { ...organization, role: membership.role };
+  if (!grants) throw new AppError(403, "ORGANIZATION_ACCESS_DENIED", "You do not have access to this organization");
+  const access = describeMembershipAccess({ membershipRole: membership.role, isOrganizationOwner: membership.organization.ownerUserId === userId, permissions: grants.permissions, categoryRoles: grants.categoryRoles }, membership.id, organizationId, userId);
+  return { ...organization, membershipId: membership.id, role: membership.role, membership: access };
 }
 
 export async function updateOrganization(
@@ -548,7 +562,7 @@ export async function createPlatformAccount(
   correlationId: string,
 ) {
   if (input.platform === "FACEBOOK" || input.platform === "INSTAGRAM") {
-    throw new AppError(409, "OUTSTAND_CONNECTION_REQUIRED", "Connect Facebook and Instagram through the Outstand connection flow");
+    throw new AppError(409, "PROVIDER_CONNECTION_REQUIRED", "Connect Facebook and Instagram through the managed provider connection flow");
   }
   return prisma.$transaction(async (tx) => {
     const actor = await tx.membership.findUnique({

@@ -7,6 +7,7 @@ import { sendOneTimeCode } from "./email.service.js";
 import { hashPassword, verifyPassword } from "./password.service.js";
 import { createSession, rotateRefreshToken, type AuthTokens } from "./token.service.js";
 import { assertInvitationAllowsSignup, hashInvitationToken } from "../organizations/invitation-token.js";
+import { describeMembershipAccess } from "../organizations/access-policy.js";
 
 type ChallengeKind = "EMAIL_VERIFICATION" | "PASSWORD_RESET";
 
@@ -360,7 +361,10 @@ export async function getCurrentUser(userId: string) {
         select: {
           id: true,
           role: true,
-          organization: { select: { id: true, name: true, timezone: true } },
+          permissions: true,
+          categoryRoles: true,
+          userId: true,
+          organization: { select: { id: true, name: true, timezone: true, ownerUserId: true } },
         },
       },
     },
@@ -368,10 +372,13 @@ export async function getCurrentUser(userId: string) {
   if (!user) throw new AppError(404, "USER_NOT_FOUND", "The user no longer exists");
   return {
     ...publicUser(user),
-    organizations: user.memberships.map(({ id: membershipId, role, organization }) => ({
+    organizations: user.memberships.map(({ id: membershipId, role, permissions, categoryRoles, userId: memberUserId, organization }) => ({
+      id: organization.id,
+      name: organization.name,
+      timezone: organization.timezone,
       membershipId,
       role,
-      ...organization,
+      membership: describeMembershipAccess({ membershipRole: role, isOrganizationOwner: organization.ownerUserId === userId, permissions, categoryRoles }, membershipId, organization.id, memberUserId),
     })),
   };
 }

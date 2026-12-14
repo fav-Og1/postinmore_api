@@ -16,7 +16,7 @@ Important boundaries: WhatsApp Status is not a Cloud API publishing feature; Sto
 
 ## Account connections and tutorials
 
-Organization integration credentials are encrypted at rest; a member assignment does not own credentials. Do not return secrets to the client. Support credential validation, connection health, expiry, reauthorization, disconnection, permission checks, and webhook verification. Facebook and Instagram use Outstand Managed Keys through the shared platform-provider boundary; WhatsApp and other integrations keep their own connection contracts.
+Organization integration credentials are encrypted at rest; a member assignment does not own credentials. Do not return secrets to the client. Facebook and Instagram use Post for Me through the shared platform-provider boundary; Postinmore retains its own content, approval, scheduling, job, and history records. WhatsApp and other integrations keep their own connection contracts. See [the Post for Me integration reference](13-post-for-me-integration.md).
 
 ## Publishing engine
 

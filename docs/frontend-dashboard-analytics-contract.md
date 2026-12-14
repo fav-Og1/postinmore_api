@@ -80,4 +80,4 @@ Frontend should continue submitting media through the existing content/media and
 
 ## Facebook and Instagram connections and publishing
 
-Native Meta OAuth, token discovery, manual token submission, and Instagram tester onboarding have been removed. Facebook and Instagram use Outstand Managed Keys only. See [the Outstand frontend contract](outstand-meta-frontend-contract.md) for exact endpoint paths, request and response shapes, callback redirect states, account assignment, content creation, scheduling, and publishing result polling.
+Native Meta OAuth, token discovery, manual token submission, and Instagram tester onboarding have been removed. Facebook and Instagram connect and publish through Post for Me. See [the Post for Me integration reference](13-post-for-me-integration.md) for exact endpoint paths, callback behavior, member access context, account assignment, and publish reconciliation.

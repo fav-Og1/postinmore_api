@@ -5,6 +5,7 @@ export interface ProviderPublishInput {
   platform: ExternalPlatform;
   provider: SocialConnectionProvider;
   platformAccountId: string;
+  publishingJobId?: string;
   externalAccountId: string;
   accessToken: string;
   providerPostId?: string;

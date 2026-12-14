@@ -7,6 +7,23 @@ export type AccessGrant = {
   categoryRoles: Array<{ role: CategoryRoleType; category: PublishingCategory }>;
 };
 
+export function describeMembershipAccess(grant: AccessGrant, membershipId: string, organizationId: string, userId: string) {
+  const permissions = ["VIEW_CONTENT", "CREATE_CONTENT", "EDIT_CONTENT", "DELETE_CONTENT", "SUBMIT_FOR_APPROVAL", "APPROVE_CONTENT", "REJECT_CONTENT", "PUBLISH_NOW", "SCHEDULE_PUBLISHING", "MANAGE_DESTINATIONS", "CONNECT_INTEGRATIONS", "ASSIGN_DESTINATIONS", "MANAGE_MEMBERS", "MANAGE_INVITATIONS", "MANAGE_SUBSCRIPTION", "VIEW_ANALYTICS", "VIEW_AUDIT_LOGS"] as const;
+  const categories = ["SOCIAL", "COMMUNITY_MESSAGING", "PUBLISHING_PLATFORMS"] as const;
+  return {
+    membershipId,
+    organizationId,
+    userId,
+    role: grant.membershipRole,
+    isOwner: grant.membershipRole === "OWNER" && grant.isOrganizationOwner,
+    isAdmin: grant.membershipRole === "ADMIN" || (grant.membershipRole === "OWNER" && grant.isOrganizationOwner),
+    permissions: grant.permissions,
+    categoryRoles: grant.categoryRoles,
+    capabilities: Object.fromEntries(permissions.map((permission) => [permission, hasPermission(grant, permission)])),
+    categoryCapabilities: Object.fromEntries(categories.map((category) => [category, Object.fromEntries(permissions.map((permission) => [permission, hasPermission(grant, permission, category)]))])),
+  };
+}
+
 const REVIEWER_PERMISSIONS = new Set<OrganizationPermission>(["VIEW_CONTENT", "APPROVE_CONTENT", "REJECT_CONTENT"]);
 
 export function hasPermission(

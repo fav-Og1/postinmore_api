@@ -4,7 +4,11 @@
 
 ## Billing ownership and configuration
 
-An organization owns one effective subscription. Plan catalog records are configurable and versioned: team seat band (1–20, 21–50, 51–100), interval (monthly, six-month, annual), currency, amount in minor units, Paystack plan code, and entitlement configuration. The 1–20 plan supports a solo owner, who can invite members later. Paid tiers enable unlimited social publishing, supported community/messaging workflows, publishing channels, and organization review/approval workflows. Never accept amount or plan entitlement from the browser as authoritative. Do not invent prices. Capacity includes the owner; downgrades that exceed target capacity remain pending until resolved.
+Each `BillingPlan` row stores its seat band in `minMembers` and `maxMembers`. The API exposes those catalog values and uses them for subscription checkout, active seat capacity, and invitation checks.
+
+When upgrading the catalog, existing subscribers from the former 2–20 band are assigned to 1–4, 5–10, or 11–20 according to their current active member count. The replacement catalog rows retain the same prices and entitlements.
+
+An organization owns one effective subscription. Plan catalog records are configurable and versioned: team seat band (1–4, 5–10, 11–20, 21–50, 51–100), interval (monthly, six-month, annual), currency, amount in minor units, Paystack plan code, and entitlement configuration. The former 1–20 price and entitlements carry over to the 1–4, 5–10, and 11–20 bands. Paid tiers enable unlimited social publishing, supported community/messaging workflows, publishing channels, and organization review/approval workflows. Never accept amount or plan entitlement from the browser as authoritative. Capacity includes the owner; downgrades that exceed target capacity remain pending until resolved.
 
 X API billing is separate from the organization subscription: X uses pay-per-use credits and has no X API subscription. Each member's connected X account remains tied to that member, while an organization billing manager may buy credits into the shared organization wallet for member use. Meter per-post costs from current official endpoint rates and show the applicable line item, markup, currency conversion, and total before checkout.
 

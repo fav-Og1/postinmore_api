@@ -103,6 +103,10 @@ const normalizedEnv = {
     process.env.X_CHANNEL_OAUTH_REDIRECT_URI ||
     `${paystackBaseUrl}/v1/platform-connections/oauth/x/callback`,
 
+  POST_FOR_ME_CALLBACK_URL:
+    process.env.POST_FOR_ME_CALLBACK_URL ||
+    `${paystackBaseUrl}/v1/platform-connections/post-for-me/callback`,
+
   PAYSTACK_CALLBACK_URL:
     process.env.PAYSTACK_CALLBACK_URL ||
     `${paystackBaseUrl}/v1/billing/checkout/callback`,
@@ -181,19 +185,9 @@ const envSchema = z.object({
   X_OAUTH_CLIENT_ID: z.string().default(""),
   X_OAUTH_CLIENT_SECRET: z.string().default(""),
   X_CHANNEL_OAUTH_REDIRECT_URI: z.string().url(),
-  OUTSTAND_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
-  OUTSTAND_API_BASE_URL: z.string().url().default("https://api.outstand.so"),
-  OUTSTAND_API_KEY: z.string().default(""),
-  OUTSTAND_WEBHOOK_SECRET: z.string().default(""),
-}).superRefine((value, context) => {
-  if (value.OUTSTAND_ENABLED && (!value.OUTSTAND_API_KEY || !value.OUTSTAND_WEBHOOK_SECRET)) {
-    context.addIssue({ code: "custom", path: ["OUTSTAND_API_KEY"], message: "OUTSTAND_ENABLED, OUTSTAND_API_KEY, and OUTSTAND_WEBHOOK_SECRET are required for Facebook and Instagram connections" });
-  }
-  if (value.OUTSTAND_ENABLED) {
-    const encryptionKey = value.PLATFORM_CREDENTIAL_ENCRYPTION_KEY;
-    const keyBytes = /^[a-f0-9]{64}$/i.test(encryptionKey) ? Buffer.from(encryptionKey, "hex") : Buffer.from(encryptionKey, "base64");
-    if (keyBytes.byteLength !== 32) context.addIssue({ code: "custom", path: ["PLATFORM_CREDENTIAL_ENCRYPTION_KEY"], message: "Outstand callback sessions require a valid 32-byte platform credential encryption key" });
-  }
+  POST_FOR_ME_CALLBACK_URL: z.string().url(),
+  POST_FOR_ME_API_BASE_URL: z.string().url().default("https://api.postforme.dev"),
+  POST_FOR_ME_API_KEY: z.string().default(""),
 });
 
 const parsed = envSchema.safeParse(normalizedEnv);

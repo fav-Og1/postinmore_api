@@ -33,3 +33,5 @@ Each numbered file has a stable position in the implementation reading order. Re
 The `NN-` prefix is the documentation order. The title and source section references inside each document make the related work discoverable. New documents take the next unused number; update this index rather than renumbering existing files, so references remain stable.
 
 | 11 | [Content engine foundation](11-content-engine-foundation.md) | Master 6-18, 20-24 |
+| 12 | [Content engine frontend contract](12-content-engine-frontend-contract.md) | Frontend contract for content, connections, scheduling, and publishing |
+| 13 | [Post for Me integration](13-post-for-me-integration.md) | Facebook and Instagram OAuth, publishing, reconciliation, and membership UI context |

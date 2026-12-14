@@ -17,7 +17,7 @@ The endpoint is a dashboard snapshot. Refresh it when the page opens and after p
 ## Recommended UI flow
 
 1. Fetch organization platform accounts and publishing capabilities.
-2. Connect Facebook/Instagram through Outstand; use the generic publishing OAuth flow for TikTok/YouTube/LinkedIn/X.
+2. Connect Facebook/Instagram through Post for Me; use the generic publishing OAuth flow for TikTok/YouTube/LinkedIn/X.
 3. Keep selected files in browser memory while composing. Upload them only after the user chooses Post now, Schedule post, or Save as draft.
 4. Once uploads are `READY`, call `POST /content/actions` to commit the selected action. The service attaches media and content, applies approval policy, and creates publishing jobs when approved.
 5. Poll content detail for per-destination job status and display the returned stage/job states.
@@ -35,12 +35,12 @@ Any active organization member can connect channels. Each member has one permane
 
 ### Registering other channel accounts
 
-`POST /organizations/current/platform-accounts` is reserved for supported non-Facebook/non-Instagram channels. Its request includes `platform`, `externalAccountId`, and `displayName`; the route rejects `FACEBOOK` and `INSTAGRAM`. Use the Outstand connection flow below for those two platforms.
-### Facebook and Instagram connections: Outstand Managed Keys
+`POST /organizations/current/platform-accounts` is reserved for supported non-Facebook/non-Instagram channels. Its request includes `platform`, `externalAccountId`, and `displayName`; the route rejects `FACEBOOK` and `INSTAGRAM`. Use the Post for Me connection flow below for those two platforms.
+### Facebook and Instagram connections: Post for Me
 
-Facebook and Instagram connect only through the Outstand provider. Do not submit Meta access tokens or call a native Facebook/Instagram OAuth endpoint. The current endpoint payloads and full connection-to-publish flow are documented in [the Outstand frontend contract](outstand-meta-frontend-contract.md).
+Facebook and Instagram connect through Post for Me. Do not submit Meta access tokens or call native Facebook/Instagram publishing OAuth endpoints. Start OAuth with `POST /platform-connections/facebook/start` or `POST /platform-connections/instagram/start`; follow the returned `authorizationUrl`, then refetch capabilities after the provider callback returns to the application. See [the Post for Me integration reference](13-post-for-me-integration.md) for response shapes and account behavior.
 
-The short flow is: request an authorization URL, navigate the browser to it, then handle the API callback redirect to `/settings/connections`. Facebook returns with `status=select` and an `attemptId`; fetch the pending Pages and finalize the selected Page IDs. Instagram returns with `status=connected` after the backend verifies the account. Refetch capabilities and organization platform accounts after returning.
+The short flow is: request an authorization URL, navigate the browser to it, handle the API callback redirect to `/social-accounts/confirmed`, and refetch capabilities and organization platform accounts. The callback verifies the returned accounts server side and does not expose provider tokens to the browser.
 ### Separate publishing OAuth: `GET /platform-connections/oauth/:platform/start`
 
 `:platform` is `tiktok`, `youtube`, `linkedin`, or `x`. This is deliberately separate from login OAuth so the user can authorize a different posting account. The authenticated endpoint returns:
@@ -183,7 +183,7 @@ No request body. Cancels only queued `PENDING` or `SCHEDULED` jobs. Returns `{ i
 
 Job statuses: `PENDING`, `SCHEDULED`, `PROCESSING`, `AWAITING_CONFIRMATION`, `PUBLISHED`, `FAILED`, `REQUIRES_MANUAL_ACTION`, `CANCELLED`. Content status aggregates destination outcomes (`SCHEDULED`, `PUBLISHING`, `PARTIALLY_PUBLISHED`, `PUBLISHED`, `FAILED`, etc.). Treat `REQUIRES_MANUAL_ACTION` as an operator/user action, not an automatic retry signal.
 
-Provider support is capability-driven. Facebook and Instagram use Outstand; use the returned capability fields and the Outstand contract for currently supported text/media combinations. TikTok and YouTube support one video; X supports text with up to four images or one video; LinkedIn supports text with one JPEG, PNG, or GIF image. LinkedIn image posts require upload registration, binary upload, and then post creation. Providers may still reject an account because of media policy, rate limits, or account eligibility.
+Provider support is capability-driven. Facebook and Instagram use Post for Me; use the returned capability fields and provider responses for supported text/media combinations. TikTok and YouTube support one video; X supports text with up to four images or one video; LinkedIn supports text with one JPEG, PNG, or GIF image. LinkedIn image posts require upload registration, binary upload, and then post creation. Providers may still reject an account because of media policy, rate limits, or account eligibility.
 
 ## UI error handling
 
@@ -196,4 +196,4 @@ Provider support is capability-driven. Facebook and Instagram use Outstand; use 
 
 ## Current implementation boundaries
 
-There is no dedicated publish-job retry endpoint yet. Failed and uncertain jobs should remain visible in the content detail view; do not silently duplicate a post. Outstand callbacks redirect to the frontend connections page; Facebook Page selection is completed through its authenticated pending/finalize API. See [the Outstand frontend contract](outstand-meta-frontend-contract.md).
+There is no dedicated publish-job retry endpoint yet. Failed and uncertain jobs should remain visible in the content detail view; do not silently duplicate a post. Post for Me callbacks redirect to the frontend connections page; refetch organization capabilities and account state on return. See [the Post for Me integration reference](13-post-for-me-integration.md).

@@ -9,7 +9,7 @@ import { decryptPlatformCredential } from "../platforms/credential-crypto.js";
 import { encryptPlatformCredential } from "../platforms/credential-crypto.js";
 import { env } from "../../config/env.js";
 import { socialAdapters } from "../platforms/social.adapters.js";
-import { OutstandMetaAdapter } from "../platforms/outstand.adapter.js";
+import { PostForMeMetaAdapter } from "../platforms/post-for-me.adapter.js";
 import { ProviderOperationError, type PlatformAdapter, type ProviderPublishInput, type ProviderPublishResult } from "../platforms/provider.contract.js";
 import { storageProvider } from "../media/storage.js";
 import { enqueuePublishing } from "./publishing.queue.js";
@@ -18,7 +18,7 @@ import { consumeXPostCredit, releaseXPostCredit, releaseXPostCreditByJob, reserv
 
 const adapters = new Map<string, PlatformAdapter>();
 for (const adapter of socialAdapters) adapters.set(adapter.platform, adapter);
-const outstandAdapters = new Map<string, PlatformAdapter>([["FACEBOOK", new OutstandMetaAdapter("FACEBOOK")], ["INSTAGRAM", new OutstandMetaAdapter("INSTAGRAM")]]);
+const postForMeAdapters = new Map<string, PlatformAdapter>([["FACEBOOK", new PostForMeMetaAdapter("FACEBOOK")], ["INSTAGRAM", new PostForMeMetaAdapter("INSTAGRAM")]]);
 function dayKey(date = new Date()) { return date.toISOString().slice(0, 10); }
 function allowed(userId: string, organizationId: string, permission: "PUBLISH_NOW" | "SCHEDULE_PUBLISHING" | "VIEW_CONTENT" | "DELETE_CONTENT") {
   return requireOrganizationMember(userId, organizationId).then(async (member) => {
@@ -101,8 +101,8 @@ async function execute(jobId: string) {
     await releaseXPostCreditByJob(job.id);
     return;
   }
-  const adapter = job.platformAccount.provider === "OUTSTAND"
-    ? outstandAdapters.get(job.platformAccount.platform)
+  const adapter = job.platformAccount.provider === "POST_FOR_ME"
+    ? postForMeAdapters.get(job.platformAccount.platform)
     : adapters.get(job.platformAccount.platform);
   if (!adapter) { await prisma.publishingJob.update({ where: { id: job.id }, data: { status: "REQUIRES_MANUAL_ACTION", errorCode: "PROVIDER_NOT_IMPLEMENTED", errorMessage: "This provider is not ready to publish", completedAt: new Date() } }); await releaseXPostCreditByJob(job.id); await aggregateContent(job.contentId, job.organizationId); return; }
   const operationKey = `publishing:${job.id}`;
@@ -122,10 +122,10 @@ async function execute(jobId: string) {
   try {
     const media = await Promise.all(job.content.media.filter((m) => mediaIds.includes(m.mediaAssetId)).map(async ({ mediaAsset }) => ({ id: mediaAsset.id, filename: mediaAsset.originalFilename, mimeType: mediaAsset.mimeType, fileSize: Number(mediaAsset.fileSize), storageBucket: mediaAsset.storageBucket, storageKey: mediaAsset.storageKey, accessUrl: await storageProvider.createAccessUrl(mediaAsset.storageBucket, mediaAsset.storageKey, 3600) })));
     const variantBody = typeof response.variantBody === "string" ? response.variantBody : job.contentVersion.body;
-    const accessToken = job.platformAccount.provider === "OUTSTAND" ? "" : await getUsableAccessToken(job.platformAccount);
-    const externalAccountId = job.platformAccount.provider === "OUTSTAND" ? job.platformAccount.outstandAccountId : job.platformAccount.externalAccountId;
+    const accessToken = job.platformAccount.provider === "POST_FOR_ME" ? "" : await getUsableAccessToken(job.platformAccount);
+    const externalAccountId = job.platformAccount.provider === "POST_FOR_ME" ? job.platformAccount.providerAccountId : job.platformAccount.externalAccountId;
     if (!externalAccountId) throw new ProviderOperationError("PROVIDER_ACCOUNT_ID_MISSING", "The connected account is missing its provider account identifier", false);
-    const input: ProviderPublishInput = { platform: job.platformAccount.platform, provider: job.platformAccount.provider, platformAccountId: job.platformAccountId, externalAccountId, accessToken, text: variantBody, media, ...(job.platformAccount.platform === "X" ? { beforeBillableOperation: () => consumeXPostCredit(job.id) } : {}), persistExternalMediaId: async (externalMediaId) => {
+    const input: ProviderPublishInput = { platform: job.platformAccount.platform, provider: job.platformAccount.provider, platformAccountId: job.platformAccountId, publishingJobId: job.id, externalAccountId, accessToken, text: variantBody, media, ...(job.platformAccount.platform === "X" ? { beforeBillableOperation: () => consumeXPostCredit(job.id) } : {}), persistExternalMediaId: async (externalMediaId) => {
       try {
         const saved = await prisma.publishingJob.updateMany({ where: { id: job.id, status: "PROCESSING" }, data: { externalMediaId } });
         if (saved.count) return;

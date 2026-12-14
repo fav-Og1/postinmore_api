@@ -53,10 +53,10 @@ const capabilityTable: Record<ExternalPlatform, Omit<PlatformCapabilities, "conn
 
 const requiredScopes: Partial<Record<ExternalPlatform, readonly string[]>> = CHANNEL_PUBLISHING_SCOPES;
 
-export function getPlatformCapabilities(account: Pick<PlatformAccount, "platform" | "status" | "connectionMode" | "encryptedAccessToken" | "encryptedRefreshToken" | "tokenExpiresAt" | "grantedScopes" | "provider" | "outstandAccountId">): PlatformCapabilities {
+export function getPlatformCapabilities(account: Pick<PlatformAccount, "platform" | "status" | "connectionMode" | "encryptedAccessToken" | "encryptedRefreshToken" | "tokenExpiresAt" | "grantedScopes" | "provider" | "providerAccountId">): PlatformCapabilities {
   const base = capabilityTable[account.platform];
-  if (account.provider === "OUTSTAND") {
-    const connected = account.status === "ACTIVE" && Boolean(account.outstandAccountId);
+  if (account.provider === "POST_FOR_ME") {
+    const connected = account.status === "ACTIVE" && Boolean(account.providerAccountId);
     return { ...base, connected, connectionState: connected ? "READY" : "REAUTHORIZATION_REQUIRED", requiredScopes: [], missingScopes: [] };
   }
   if (account.platform === "FACEBOOK" || account.platform === "INSTAGRAM") {

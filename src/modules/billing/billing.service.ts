@@ -54,6 +54,8 @@ export async function listBillingPlans() {
       tier: true,
       interval: true,
       currency: true,
+      minMembers: true,
+      maxMembers: true,
       amountMinor: true,
       sourceNgnAmountMinor: true,
       discountBasisPoints: true,
@@ -64,19 +66,14 @@ export async function listBillingPlans() {
     },
   });
   return plans.map(({ paystackPlanCode, ...plan }) => {
-    const [minMembers, maxMembers] = tierCapacity(plan.tier);
-    const soloEligible = plan.tier === "TEAM_2_20";
+    const { minMembers, maxMembers } = plan;
     return {
       ...plan,
-      name: soloEligible ? plan.name.replace("Team 2-20", "Solo & Team 1-20") : plan.name,
-      minMembers: soloEligible ? 1 : minMembers,
+      name: plan.tier === "TEAM_11_20" ? plan.name.replace("Team 2-20", "Team 11-20") : plan.name,
+      minMembers,
       maxMembers,
       checkoutAvailable: Boolean(paystackPlanCode),
-      description: plan.tier === "TEAM_2_20"
-        ? "For an individual or a team of up to 20. Start solo and invite members as you grow."
-        : plan.tier === "TEAM_21_50"
-          ? "For organizations with 21–50 active members."
-          : "For organizations with 51–100 active members.",
+      description: `Supports up to ${maxMembers} active organization members; suited to teams of ${minMembers}–${maxMembers}.`,
       benefits: [
         "Unlimited daily social publishing across connected accounts",
         "Community and messaging management, including supported WhatsApp and Instagram workflows",
@@ -95,19 +92,25 @@ export async function getOrganizationSubscription(userId: string, organizationId
     where: { organizationId },
     update: {},
     create: { organizationId, tier: "FREE", status: "FREE", currency: env.BILLING_DEFAULT_CURRENCY },
+    include: { plan: { select: { maxMembers: true } } },
   });
   return subscription;
 }
 
-function tierCapacity(tier: "FREE" | "TEAM_2_20" | "TEAM_21_50" | "TEAM_51_100"): [number, number] {
+function tierCapacity(tier: "FREE" | "TEAM_1_4" | "TEAM_5_10" | "TEAM_11_20" | "TEAM_21_50" | "TEAM_51_100"): [number, number] {
   if (tier === "FREE") return [1, 1];
-  if (tier === "TEAM_2_20") return [2, 20];
+  if (tier === "TEAM_1_4") return [1, 4];
+  if (tier === "TEAM_5_10") return [5, 10];
+  if (tier === "TEAM_11_20") return [11, 20];
   if (tier === "TEAM_21_50") return [21, 50];
   return [51, 100];
 }
 
-function memberCapacityFor(tier: "FREE" | "TEAM_2_20" | "TEAM_21_50" | "TEAM_51_100"): number {
-  return tierCapacity(tier)[1];
+function memberCapacityFor(
+  tier: "FREE" | "TEAM_1_4" | "TEAM_5_10" | "TEAM_11_20" | "TEAM_21_50" | "TEAM_51_100",
+  configuredMaximum?: number | null,
+): number {
+  return configuredMaximum ?? tierCapacity(tier)[1];
 }
 
 export function isPaidEntitlementActive(
@@ -130,7 +133,7 @@ export async function assertOrganizationMemberCapacity(
   const [subscription, activeMemberCount, pendingInvitationCount] = await Promise.all([
     tx.organizationSubscription.findUnique({
       where: { organizationId },
-      select: { tier: true, status: true, graceEndsAt: true, currentPeriodEnd: true },
+      select: { tier: true, status: true, graceEndsAt: true, currentPeriodEnd: true, plan: { select: { maxMembers: true } } },
     }),
     tx.membership.count({ where: { organizationId, status: "ACTIVE" } }),
     includePendingInvitations
@@ -143,7 +146,7 @@ export async function assertOrganizationMemberCapacity(
     ? isPaidEntitlementActive(subscription.status, subscription.graceEndsAt, new Date(), subscription.currentPeriodEnd)
     : false;
   const memberCapacity = paidActive && subscription
-    ? memberCapacityFor(subscription.tier)
+    ? memberCapacityFor(subscription.tier, subscription.plan?.maxMembers)
     : 1;
   const requestedMembers = activeMemberCount + pendingInvitationCount + additionalMembers;
   if (requestedMembers > memberCapacity) {
@@ -187,11 +190,10 @@ export async function initializeBillingCheckout(
       throw new AppError(503, "BILLING_PLAN_NOT_CONFIGURED", "This plan is not configured for Paystack checkout yet");
     }
     if (plan.tier === "FREE") throw new AppError(400, "FREE_PLAN_CHECKOUT_NOT_SUPPORTED", "The free plan cannot be purchased");
-    const [, maximum] = tierCapacity(plan.tier);
-    const minimum = plan.tier === "TEAM_2_20" ? 1 : tierCapacity(plan.tier)[0];
-    if (memberCount < minimum || memberCount > maximum) {
+    const { maxMembers: maximum } = plan;
+    if (memberCount > maximum) {
       throw new AppError(409, "MEMBER_CAPACITY_MISMATCH",
-        `This plan supports ${minimum} to ${maximum} members; the organization has ${memberCount}`);
+        `This plan supports up to ${maximum} members; the organization has ${memberCount}`);
     }
 
     const existing = await tx.organizationSubscription.findUnique({ where: { organizationId } });
@@ -1008,7 +1010,7 @@ export async function evaluateEntitlements(userId: string, organizationId: strin
   const memberCount = await prisma.membership.count({ where: { organizationId, status: "ACTIVE" } });
   const ownedOrganizationCount = await prisma.organization.count({ where: { ownerUserId: userId } });
   const paidActive = isPaidEntitlementActive(subscription.status, subscription.graceEndsAt, new Date(), subscription.currentPeriodEnd);
-  const memberCapacity = paidActive ? memberCapacityFor(subscription.tier) : 1;
+  const memberCapacity = paidActive ? memberCapacityFor(subscription.tier, subscription.plan?.maxMembers) : 1;
   if (membership.role === "OWNER" && organization.ownerUserId === userId && memberCount === 1 && (paidActive || ownedOrganizationCount === 1)) {
     return {
       tier: paidActive ? subscription.tier : "FREE",

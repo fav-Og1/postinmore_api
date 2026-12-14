@@ -20,7 +20,7 @@ import {
   transferOwnershipController,
 } from "../Controllers/organization.controller.js";
 import { getApprovalPolicyController, setApprovalPolicyController } from "../Controllers/content.controller.js";
-import { disconnectPlatformAccountController } from "../Controllers/outstand-connection.controller.js";
+import { disconnectPlatformAccountController } from "../Controllers/post-for-me-connection.controller.js";
 
 const organizationHeader = {
   type: "object",

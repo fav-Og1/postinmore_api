@@ -1,5 +1,5 @@
 import { prisma } from "../database/prisma.js";
-import { PaystackClient } from "../Services/paystack-client.js";
+import { PaystackApiError, PaystackClient } from "../Services/paystack-client.js";
 
 type PlanKey = `${string}:${string}:${string}`;
 
@@ -52,7 +52,15 @@ async function main() {
     const key = `${plan.tier}:${plan.interval}:${plan.currency}` as PlanKey;
     const code = codes.get(key);
     if (!code) throw new Error(`Missing Paystack plan code for ${key}`);
-    const providerPlan = await client.fetchPlan(code);
+    console.info(`[Paystack plan check] GET ${process.env.PAYSTACK_BASE_URL || "https://api.paystack.co"}/plan/${code} for ${key}`);
+    let providerPlan;
+    try {
+      providerPlan = await client.fetchPlan(code);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "Unknown request error";
+      const status = error instanceof PaystackApiError ? ` HTTP ${error.httpStatus}.` : "";
+      throw new Error(`Plan lookup failed for ${key} (code ${code}).${status} ${detail}`);
+    }
     const expectedInterval = plan.interval.toLowerCase();
     if (
       providerPlan.plan_code !== code
@@ -60,8 +68,9 @@ async function main() {
       || providerPlan.currency !== plan.currency
       || providerPlan.interval !== expectedInterval
     ) {
-      throw new Error(`Paystack plan ${key} does not match the configured amount, currency, interval, and code`);
+      throw new Error(`Plan details mismatch for ${key} (code ${code}). Expected: amount=${plan.amountMinor}, currency=${plan.currency}, interval=${expectedInterval}, plan_code=${code}. Paystack returned: amount=${providerPlan.amount}, currency=${providerPlan.currency}, interval=${providerPlan.interval}, plan_code=${providerPlan.plan_code}. No billing plans were updated.`);
     }
+    console.info(`[Paystack plan check] OK ${key}: amount=${providerPlan.amount}, currency=${providerPlan.currency}, interval=${providerPlan.interval}`);
   }
 
   const planIds = plansToConfigure.map((plan) => plan.id);

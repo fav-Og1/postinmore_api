@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from "fastify";
 import { beginChannelOAuthController, completeChannelOAuthController } from "../Controllers/channel-oauth.controller.js";
 import { listPublishingCapabilitiesController } from "../Controllers/platform-capabilities.controller.js";
-import { beginOutstandConnectionController, finalizeFacebookConnectionController, getPendingFacebookPagesController, outstandConnectionCallbackController } from "../Controllers/outstand-connection.controller.js";
+import { beginFacebookConnectionController, beginInstagramConnectionController, postForMeCallbackController } from "../Controllers/post-for-me-connection.controller.js";
 
 const organizationHeader = {
   type: "object",
@@ -13,12 +13,9 @@ const platformParams = { type: "object", required: ["platform"], properties: { p
 export const platformConnectionsRoutes: FastifyPluginAsync = async (app) => {
   app.get("/capabilities", { schema: { tags: ["integrations"], summary: "List channel readiness and provider capabilities", headers: organizationHeader } }, listPublishingCapabilitiesController);
 
-  app.post("/facebook/start", { schema: { tags: ["integrations"], summary: "Start Facebook Managed Keys account connection", headers: organizationHeader } }, beginOutstandConnectionController);
-  app.post("/instagram/start", { schema: { tags: ["integrations"], summary: "Start Instagram Managed Keys account connection", headers: organizationHeader } }, beginOutstandConnectionController);
-  app.get("/outstand/facebook/callback", { config: { rateLimit: { max: 20, timeWindow: 60_000 } }, schema: { tags: ["integrations"], summary: "Receive Facebook callback from Outstand Managed Keys" } }, outstandConnectionCallbackController);
-  app.get("/outstand/instagram/callback", { config: { rateLimit: { max: 20, timeWindow: 60_000 } }, schema: { tags: ["integrations"], summary: "Receive Instagram callback from Outstand Managed Keys" } }, outstandConnectionCallbackController);
-  app.get("/facebook/pending/:attemptId", { schema: { tags: ["integrations"], summary: "List Facebook Pages for a pending connection", headers: organizationHeader } }, getPendingFacebookPagesController);
-  app.post("/facebook/pending/:attemptId/finalize", { schema: { tags: ["integrations"], summary: "Finalize selected Facebook Page connections", headers: organizationHeader } }, finalizeFacebookConnectionController);
+  app.post("/facebook/start", { schema: { tags: ["integrations"], summary: "Start Facebook connection through Post for Me", headers: organizationHeader } }, beginFacebookConnectionController);
+  app.post("/instagram/start", { schema: { tags: ["integrations"], summary: "Start Instagram connection through Post for Me", headers: organizationHeader } }, beginInstagramConnectionController);
+  app.get("/post-for-me/callback", { config: { rateLimit: { max: 30, timeWindow: 60_000 } }, schema: { tags: ["integrations"], summary: "Receive the configured Post for Me OAuth callback" } }, postForMeCallbackController);
 
   app.get("/oauth/:platform/start", {
     schema: { tags: ["integrations"], summary: "Start OAuth for a publishing channel, separate from sign-in OAuth", headers: organizationHeader, params: platformParams },

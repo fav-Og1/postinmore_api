@@ -70,8 +70,9 @@ export class PaystackClient {
     const payload = responseBody;
     if (!response.ok || !payload.status) {
       const message = payload.message || response.statusText;
+      console.error(`[Paystack request] ${method} ${new URL(path, env.PAYSTACK_BASE_URL).pathname} failed: HTTP ${response.status}; status=${payload.status}; message=${message}`);
       throw new PaystackApiError(
-        `Paystack request rejected: ${message}`,
+        `Paystack request rejected (HTTP ${response.status} ${method} ${new URL(path, env.PAYSTACK_BASE_URL).pathname}): ${message}`,
         response.status,
         response.status >= 500,
       );

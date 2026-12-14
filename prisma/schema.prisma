@@ -105,15 +105,7 @@ enum PlatformConnectionMode {
 
 enum SocialConnectionProvider {
   NATIVE
-  OUTSTAND
-}
-
-enum OutstandConnectionStatus {
-  STARTED
-  FACEBOOK_SELECTION
-  COMPLETED
-  FAILED
-  EXPIRED
+  POST_FOR_ME
 }
 
 enum ContentStatus {
@@ -190,9 +182,9 @@ enum NotificationType {
 
 enum SubscriptionTier {
   FREE
-  TEAM_2_20
-  TEAM_21_50
-  TEAM_51_100
+  TEAM_1_4
+  TEAM_5_10
+  TEAM_11_20
 }
 
 enum BillingInterval {
@@ -302,7 +294,7 @@ model User {
   initiatedXPostPurchases XPostPurchase[]
   oauthIdentities OAuthIdentity[]
   integrationOAuthStates IntegrationOAuthState[]
-  outstandConnectionAttempts OutstandConnectionAttempt[]
+  postForMeConnectionAttempts PostForMeConnectionAttempt[]
   createdContent Content[]
   createdContentVersions ContentVersion[]
   uploadedMedia MediaAsset[]
@@ -357,7 +349,7 @@ model Organization {
   approvalPolicy ApprovalPolicy?
   approvalReviewers ApprovalReviewer[]
   integrationOAuthStates IntegrationOAuthState[]
-  outstandConnectionAttempts OutstandConnectionAttempt[]
+  postForMeConnectionAttempts PostForMeConnectionAttempt[]
   contentApprovals ContentApproval[]
   approvalDecisions ApprovalDecision[]
 
@@ -383,7 +375,7 @@ model PlatformAccount {
   tokenExpiresAt DateTime?              @db.Timestamptz(3)
   grantedScopes String[]                 @default([])
   provider       SocialConnectionProvider @default(NATIVE)
-  outstandAccountId String?             @unique @db.VarChar(255)
+  providerAccountId String?             @unique @db.VarChar(255)
   providerConnectedAt DateTime?          @db.Timestamptz(3)
   providerMetadata Json?
   tokenUpdatedAt DateTime?               @db.Timestamptz(3)
@@ -412,31 +404,20 @@ model IntegrationOAuthState {
   @@index([expiresAt, consumedAt])
 }
 
-model OutstandConnectionAttempt {
-  id                String                   @id @default(uuid()) @db.Uuid
-  organizationId    String                   @db.Uuid
-  userId            String                   @db.Uuid
-  platform          ExternalPlatform
-  status            OutstandConnectionStatus @default(STARTED)
-  encryptedSession  String?                  @db.Text
-  pendingAccounts   Json?
-  expiresAt         DateTime                 @db.Timestamptz(3)
-  completedAt       DateTime?                @db.Timestamptz(3)
-  createdAt         DateTime                 @default(now()) @db.Timestamptz(3)
-  updatedAt         DateTime                 @updatedAt @db.Timestamptz(3)
-  organization      Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  user              User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+model PostForMeConnectionAttempt {
+  id             String          @id @default(uuid()) @db.Uuid
+  organizationId String          @db.Uuid
+  userId         String          @db.Uuid
+  platform       ExternalPlatform
+  status         String          @default("STARTED") @db.VarChar(20)
+  expiresAt      DateTime        @db.Timestamptz(3)
+  completedAt    DateTime?       @db.Timestamptz(3)
+  createdAt      DateTime        @default(now()) @db.Timestamptz(3)
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([organizationId, userId, platform, status, expiresAt])
-  @@index([expiresAt, status])
-}
-
-model OutstandWebhookReceipt {
-  id          String   @id @default(uuid()) @db.Uuid
-  bodyDigest  String   @unique @db.Char(64)
-  event       String   @db.VarChar(100)
-  receivedAt  DateTime @default(now()) @db.Timestamptz(3)
-  processedAt DateTime? @db.Timestamptz(3)
+  @@index([organizationId, userId, platform, status, expiresAt], map: "PostForMeConnectionAttempt_org_user_platform_status_expires_idx")
+  @@index([expiresAt, status], map: "PostForMeConnectionAttempt_expires_status_idx")
 }
 
 model MemberPlatformConnection {
@@ -910,6 +891,8 @@ model BillingPlan {
   tier             SubscriptionTier
   interval         BillingInterval
   currency         BillingCurrency
+  minMembers       Int
+  maxMembers       Int
   amountMinor      Int
   sourceNgnAmountMinor Int?
   discountBasisPoints  Int          @default(0)

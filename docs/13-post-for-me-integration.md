@@ -29,6 +29,8 @@ The callback and webhook both validate the attempt's `external_id`, platform, an
 
 `GET /v1/auth/me` includes a `membership` object on each organization in `organizations`. `GET /v1/organizations/current` returns the same context for the selected organization alongside organization fields and the legacy top-level `role` field. These values are for UI decisions; the server still authorizes each operation.
 
+The current-organization route response schema explicitly includes `membership` so the API contract and OpenAPI output expose the access context. `role` is the organization role (`OWNER`, `ADMIN`, or `MEMBER`); the `membership.role` value is the same role. `membership.capabilities` and `membership.categoryCapabilities` are effective boolean maps. The capability keys are `VIEW_CONTENT`, `CREATE_CONTENT`, `EDIT_CONTENT`, `DELETE_CONTENT`, `SUBMIT_FOR_APPROVAL`, `APPROVE_CONTENT`, `REJECT_CONTENT`, `PUBLISH_NOW`, `SCHEDULE_PUBLISHING`, `MANAGE_DESTINATIONS`, `CONNECT_INTEGRATIONS`, `ASSIGN_DESTINATIONS`, `MANAGE_MEMBERS`, `MANAGE_INVITATIONS`, `MANAGE_SUBSCRIPTION`, `VIEW_ANALYTICS`, and `VIEW_AUDIT_LOGS`.
+
 Example (abbreviated):
 
 ```json

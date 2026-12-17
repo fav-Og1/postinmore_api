@@ -20,11 +20,12 @@ npm ci
 docker compose up -d postgres redis seaweedfs
 docker compose ps
 npm run db:generate
-npm run db:migrate
+npm run db:deploy
+docker compose up -d media-worker
 npm run dev
 ```
 
-The API runs on the host (default `127.0.0.1:4000`). PostgreSQL is `localhost:5432`, Redis `localhost:6379`, and the SeaweedFS S3 endpoint is `http://localhost:8333`. Change ports and local credentials in `.env` if occupied. Persisted data lives in Compose named volumes; `docker compose down` keeps it, while `docker compose down -v` deletes it.
+The API runs on the Windows host (default `127.0.0.1:4000`). PostgreSQL is `localhost:5432`, Redis `localhost:6379`, and the SeaweedFS S3 endpoint is `http://localhost:8333`. The media worker runs in its own container and connects to these services over the Compose network. Change ports and local credentials in `.env` if occupied. Persisted data lives in Compose named volumes; `docker compose down` keeps it, while `docker compose down -v` deletes it.
 
 ## Runtime configuration
 

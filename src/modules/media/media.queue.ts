@@ -44,7 +44,7 @@ export async function startMediaWorker() {
       }
       throw error;
     }
-  }, { connection: connection(), concurrency: 2 });
+  }, { connection: connection(), concurrency: env.MEDIA_WORKER_CONCURRENCY });
   worker.on("failed", (job, error) => {
     const prismaCode = "code" in error ? String(error.code) : undefined;
     console.error("Media job failed", {

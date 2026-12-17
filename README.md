@@ -19,11 +19,20 @@ Copy-Item .env.example .env
 npm ci
 docker compose up -d postgres redis seaweedfs
 npm run db:generate
-npm run db:migrate
+npm run db:deploy
+docker compose up -d media-worker
 npm run dev
 ```
 
-The API is intended to run locally, outside Docker. PostgreSQL, Redis, and SeaweedFS (S3-compatible media storage) run as local development dependencies. See [docs/09-local-development.md](docs/09-local-development.md) for ports, setup, and environment variables.
+The API runs locally on Windows, outside Docker. PostgreSQL, Redis, SeaweedFS (S3-compatible media storage), and the dedicated media worker run in Docker. The API and media worker share the `media-processing` BullMQ queue. See [docs/09-local-development.md](docs/09-local-development.md) for ports, setup, and environment variables.
+
+Build and inspect the media worker image:
+
+```powershell
+docker compose build media-worker
+docker compose exec media-worker ffmpeg -version
+docker compose exec media-worker ffprobe -version
+```
 
 ## Repository map
 

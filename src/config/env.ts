@@ -5,8 +5,14 @@ import { getOAuthRedirectUri } from "./oauth-redirect.js";
 
 const DEFAULT_API_BASE_URL = "https://footer-task-relight.ngrok-free.dev";
 const require = createRequire(import.meta.url);
-const bundledFfmpegPath = require("ffmpeg-static") as string | null;
-const bundledFfprobePath = (require("ffprobe-static") as { path?: string }).path;
+const bundledFfmpegPath = (() => {
+  try { return require("ffmpeg-static") as string | null; }
+  catch { return null; }
+})();
+const bundledFfprobePath = (() => {
+  try { return (require("ffprobe-static") as { path?: string }).path; }
+  catch { return undefined; }
+})();
 
 const nodeEnv =
   process.env.NODE_ENV === "production"
@@ -151,6 +157,8 @@ const envSchema = z.object({
   MEDIA_UNUSED_RETENTION_HOURS: z.coerce.number().int().min(1).max(720).default(24),
   FFMPEG_PATH: z.string().default(bundledFfmpegPath || "ffmpeg"),
   FFPROBE_PATH: z.string().default(bundledFfprobePath || "ffprobe"),
+  MEDIA_TEMP_DIR: z.string().min(1).default("/tmp/postinmore-media"),
+  MEDIA_WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(2),
   JWT_ACCESS_SECRET: z.string().min(32),
   JWT_REFRESH_SECRET: z.string().min(32),
   OTP_HASHING_SECRET: z.string().min(32),

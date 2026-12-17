@@ -130,10 +130,17 @@ class TikTokAdapter implements PlatformAdapter {
     if (input.media.length !== 1 || !input.media[0]!.mimeType.startsWith("video/")) throw new ProviderOperationError("TIKTOK_VIDEO_REQUIRED", "TikTok direct posting requires exactly one video", false);
     const media = input.media[0]!;
     const bytes = await storageProvider.readObject(media.storageBucket, media.storageKey);
-    const chunkSize = Math.min(10 * 1024 * 1024, bytes.byteLength);
+    if (bytes.byteLength === 0) throw new ProviderOperationError("TIKTOK_VIDEO_EMPTY", "TikTok cannot publish an empty video file", false);
+    const maxChunkSize = 64_000_000;
+    // TikTok requires a single chunk to equal the entire video size for files
+    // up to 64 MB. For larger files, use at least two chunks and put any
+    // remainder in the last chunk (which may be up to 128 MB).
+    const chunkSize = bytes.byteLength <= maxChunkSize
+      ? bytes.byteLength
+      : Math.min(maxChunkSize, Math.floor(bytes.byteLength / 2));
     // TikTok defines total_chunk_count as floor(video_size / chunk_size).
-    // Any trailing bytes belong to the final chunk (up to 128 MB total).
-    const count = Math.max(1, Math.floor(bytes.byteLength / chunkSize));
+    const count = Math.floor(bytes.byteLength / chunkSize);
+    if (count < 1 || count > 1_000) throw new ProviderOperationError("TIKTOK_VIDEO_CHUNK_COUNT_INVALID", "The video exceeds TikTok's supported upload chunk count", false);
     const creatorResult = await jsonRequest("https://open.tiktokapis.com/v2/post/publish/creator_info/query/", { method: "POST", headers: { authorization: `Bearer ${input.accessToken}`, "content-type": "application/json" }, body: "{}" });
     const creatorInfo = creatorResult.body.data as Json | undefined;
     const visibilityOptions = Array.isArray(creatorInfo?.privacy_level_options) ? creatorInfo.privacy_level_options.filter((value): value is string => typeof value === "string") : [];

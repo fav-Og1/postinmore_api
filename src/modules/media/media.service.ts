@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { basename, extname } from "node:path";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import sharp from "sharp";
@@ -290,7 +289,7 @@ export async function processMediaAsset(assetId: string, organizationId: string)
   console.info("Media derivative processing started", { assetId, organizationId, resourceType: asset.resourceType, mimeType: asset.mimeType, fileSize: Number(asset.fileSize), ffprobeConfigured: env.FFPROBE_PATH, ffmpegConfigured: env.FFMPEG_PATH });
   let tempDir: string | undefined;
   try {
-    tempDir = await mkdtemp(`${tmpdir()}/media-${asset.id}-`);
+    tempDir = await mkdtemp(`${env.MEDIA_TEMP_DIR}/media-${asset.id}-`);
     const inputPath = `${tempDir}/source`;
     await storageProvider.downloadToFile(asset.storageBucket, asset.storageKey, inputPath);
     let width: number | null = null;

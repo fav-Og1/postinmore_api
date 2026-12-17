@@ -46,6 +46,46 @@ services:
      volumes:
        - object_storage_data:/data
 
+  media-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.media
+      args:
+        HTTP_PROXY: ${HTTP_PROXY:-}
+        HTTPS_PROXY: ${HTTPS_PROXY:-}
+        NO_PROXY: ${NO_PROXY:-}
+    image: postinmore-media-worker:local
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 2m
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-local_dev_password}@postgres:5432/${POSTGRES_DB:-digital_saturation}?schema=public
+      REDIS_URL: redis://redis:6379
+      OBJECT_STORAGE_ENDPOINT: http://seaweedfs:8333
+      OBJECT_STORAGE_REGION: ${OBJECT_STORAGE_REGION:-us-east-1}
+      OBJECT_STORAGE_BUCKET: ${OBJECT_STORAGE_BUCKET:-digital-saturation-media}
+      OBJECT_STORAGE_ACCESS_KEY: ${OBJECT_STORAGE_ACCESS_KEY:-local_s3_access_key}
+      OBJECT_STORAGE_SECRET_KEY: ${OBJECT_STORAGE_SECRET_KEY:-local_s3_secret_key}
+      OBJECT_STORAGE_FORCE_PATH_STYLE: "true"
+      FFMPEG_PATH: /usr/local/bin/ffmpeg
+      FFPROBE_PATH: /usr/local/bin/ffprobe
+      MEDIA_TEMP_DIR: /tmp/postinmore-media
+      MEDIA_WORKER_CONCURRENCY: ${MEDIA_WORKER_CONCURRENCY:-2}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Set JWT_ACCESS_SECRET in .env}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Set JWT_REFRESH_SECRET in .env}
+      OTP_HASHING_SECRET: ${OTP_HASHING_SECRET:?Set OTP_HASHING_SECRET in .env}
+      COOKIE_SECRET: ${COOKIE_SECRET:?Set COOKIE_SECRET in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_started
+    tmpfs:
+      - /tmp/postinmore-media:rw,noexec,nosuid,size=2g,uid=1000,gid=1000,mode=0700
+
 volumes:
   postgres_data:
   redis_data:

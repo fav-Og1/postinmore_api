@@ -1,0 +1,40 @@
+FROM node:24-bookworm-slim AS build
+WORKDIR /app
+ENV FFMPEG_BIN=/bin/true
+
+COPY package.json package-lock.json ./
+COPY .npmrc ./
+RUN npm ci
+
+ENV DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build?schema=public
+COPY prisma ./prisma
+COPY prisma7.config.ts tsconfig.json ./
+COPY src ./src
+RUN npm run db:generate && npm run build
+
+FROM node:24-bookworm-slim AS deps
+WORKDIR /app
+ENV FFMPEG_BIN=/bin/true
+
+COPY package.json package-lock.json ./
+COPY .npmrc ./
+RUN npm ci --omit=dev && mkdir -p /tmp/postinmore-media && chown node:node /tmp/postinmore-media
+
+FROM ghcr.io/binmgr/ffmpeg:9.1 AS ffmpeg
+
+FROM node:24-bookworm-slim AS runtime
+ENV NODE_ENV=production \
+    MEDIA_TEMP_DIR=/tmp/postinmore-media
+WORKDIR /app
+
+COPY --from=build --chown=node:node /app/dist ./dist
+COPY --from=build --chown=node:node /app/src/generated ./src/generated
+COPY --from=deps --chown=node:node /app/node_modules ./node_modules
+COPY --from=ffmpeg --chmod=755 /usr/local/bin/ffmpeg /usr/local/bin/ffmpeg
+COPY --from=ffmpeg --chmod=755 /usr/local/bin/ffprobe /usr/local/bin/ffprobe
+RUN rm -rf /app/node_modules/ffmpeg-static /app/node_modules/ffprobe-static \
+    && mkdir -p /tmp/postinmore-media \
+    && chown -R node:node /app /tmp/postinmore-media
+
+USER node
+CMD ["node", "dist/src/workers/media.worker.js"]

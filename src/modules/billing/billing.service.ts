@@ -69,7 +69,7 @@ export async function listBillingPlans() {
     const { minMembers, maxMembers } = plan;
     return {
       ...plan,
-      name: plan.tier === "TEAM_11_20" ? plan.name.replace("Team 2-20", "Team 11-20") : plan.name,
+      name: plan.name,
       minMembers,
       maxMembers,
       checkoutAvailable: Boolean(paystackPlanCode),
@@ -101,18 +101,24 @@ export async function getOrganizationSubscription(userId: string, organizationId
   });
   return subscription;
 }
-
-function tierCapacity(tier: "FREE" | "SOLO_1" | "TEAM_1_4" | "TEAM_5_10" | "TEAM_11_20" | "TEAM_21_50" | "TEAM_51_100"): [number, number] {
-  if (tier === "FREE" || tier === "SOLO_1") return [1, 1];
-  if (tier === "TEAM_1_4") return [1, 4];
-  if (tier === "TEAM_5_10") return [5, 10];
-  if (tier === "TEAM_11_20") return [11, 20];
-  if (tier === "TEAM_21_50") return [21, 50];
-  return [51, 100];
+function tierCapacity(
+  tier: "FREE" | "SOLO_1" | "TEAM_1_4" | "TEAM_5_10" | "TEAM_11_20",
+): [number, number] {
+  switch (tier) {
+    case "FREE":
+    case "SOLO_1":
+      return [1, 1];
+    case "TEAM_1_4":
+      return [1, 4];
+    case "TEAM_5_10":
+      return [5, 10];
+    case "TEAM_11_20":
+      return [11, 20];
+  }
 }
 
 function memberCapacityFor(
-  tier: "FREE" | "SOLO_1" | "TEAM_1_4" | "TEAM_5_10" | "TEAM_11_20" | "TEAM_21_50" | "TEAM_51_100",
+  tier: "FREE" | "SOLO_1" | "TEAM_1_4" | "TEAM_5_10" | "TEAM_11_20",
   configuredMaximum?: number | null,
 ): number {
   return configuredMaximum ?? tierCapacity(tier)[1];

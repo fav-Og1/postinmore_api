@@ -52,8 +52,66 @@ export const organizationRoutes: FastifyPluginAsync = async (app) => {
   app.get("/current", {
     schema: {
       tags: ["organizations"],
-      summary: "Get the organization selected by x-organization-id",
+      summary: "Get the selected organization and the current user's effective membership capabilities",
       headers: organizationHeader,
+      response: {
+        200: {
+          type: "object",
+          required: ["id", "name", "timezone", "createdAt", "membershipId", "role", "membership"],
+          properties: {
+            id: { type: "string", format: "uuid" },
+            name: { type: "string" },
+            timezone: { type: "string" },
+            createdAt: { type: "string", format: "date-time" },
+            membershipId: { type: "string", format: "uuid" },
+            role: { type: "string", enum: ["OWNER", "ADMIN", "MEMBER"] },
+            membership: {
+              type: "object",
+              required: ["membershipId", "organizationId", "userId", "role", "isOwner", "isAdmin", "permissions", "categoryRoles", "capabilities", "categoryCapabilities"],
+              properties: {
+                membershipId: { type: "string", format: "uuid" },
+                organizationId: { type: "string", format: "uuid" },
+                userId: { type: "string", format: "uuid" },
+                role: { type: "string", enum: ["OWNER", "ADMIN", "MEMBER"] },
+                isOwner: { type: "boolean" },
+                isAdmin: { type: "boolean" },
+                permissions: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    required: ["permission", "category"],
+                    properties: {
+                      permission: { type: "string", enum: ["VIEW_CONTENT", "CREATE_CONTENT", "EDIT_CONTENT", "DELETE_CONTENT", "SUBMIT_FOR_APPROVAL", "APPROVE_CONTENT", "REJECT_CONTENT", "PUBLISH_NOW", "SCHEDULE_PUBLISHING", "MANAGE_DESTINATIONS", "CONNECT_INTEGRATIONS", "ASSIGN_DESTINATIONS", "MANAGE_MEMBERS", "MANAGE_INVITATIONS", "MANAGE_SUBSCRIPTION", "VIEW_ANALYTICS", "VIEW_AUDIT_LOGS"] },
+                      category: { type: "string", enum: ["GLOBAL", "SOCIAL", "COMMUNITY_MESSAGING", "PUBLISHING_PLATFORMS"] },
+                    },
+                  },
+                },
+                categoryRoles: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    required: ["role", "category"],
+                    properties: {
+                      role: { type: "string", enum: ["ADMIN", "REVIEWER"] },
+                      category: { type: "string", enum: ["GLOBAL", "SOCIAL", "COMMUNITY_MESSAGING", "PUBLISHING_PLATFORMS"] },
+                    },
+                  },
+                },
+                capabilities: { type: "object", additionalProperties: { type: "boolean" } },
+                categoryCapabilities: {
+                  type: "object",
+                  properties: {
+                    SOCIAL: { type: "object", additionalProperties: { type: "boolean" } },
+                    COMMUNITY_MESSAGING: { type: "object", additionalProperties: { type: "boolean" } },
+                    PUBLISHING_PLATFORMS: { type: "object", additionalProperties: { type: "boolean" } },
+                  },
+                  additionalProperties: false,
+                },
+              },
+            },
+          },
+        },
+      },
     },
   }, getCurrentOrganizationController);
 

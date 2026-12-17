@@ -894,8 +894,8 @@ model BillingPlan {
   currency         BillingCurrency
   minMembers       Int
   maxMembers       Int
-  amountMinor      Int
-  sourceNgnAmountMinor Int?
+  amountMinor      BigInt
+  sourceNgnAmountMinor BigInt?
   discountBasisPoints  Int          @default(0)
   fxRateNgnPerUsd      Int?
   paystackPlanCode String?         @unique @db.VarChar(255)
@@ -924,7 +924,7 @@ model OrganizationSubscription {
   status                LocalSubscriptionStatus @default(FREE)
   interval              BillingInterval?
   currency              BillingCurrency         @default(NGN)
-  amountMinor           Int?
+  amountMinor           BigInt?
   billingCustomerId     String?                 @db.Uuid
   paymentAuthorizationId String?                @db.Uuid
   providerCustomerCode  String?                 @db.VarChar(255)
@@ -998,7 +998,7 @@ model PaymentTransaction {
   provider              String                 @default("PAYSTACK") @db.VarChar(32)
   providerReference     String?                @db.VarChar(128)
   providerTransactionId String?                @unique @db.VarChar(255)
-  amountMinor           Int
+  amountMinor           BigInt
   currency              BillingCurrency
   status                PaymentTransactionStatus @default(INITIALIZING)
   channel               String?                @db.VarChar(64)
@@ -1055,7 +1055,7 @@ model BillingInvoice {
   subscriptionId       String?                 @db.Uuid
   paymentTransactionId String?                 @unique @db.Uuid
   providerInvoiceCode  String?                 @unique @db.VarChar(255)
-  amountMinor          Int
+  amountMinor          BigInt
   currency             BillingCurrency
   periodStart          DateTime?               @db.Timestamptz(3)
   periodEnd            DateTime?               @db.Timestamptz(3)

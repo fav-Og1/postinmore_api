@@ -152,6 +152,7 @@ const envSchema = z.object({
   OBJECT_STORAGE_ACCESS_KEY: z.string().default(""),
   OBJECT_STORAGE_SECRET_KEY: z.string().default(""),
   OBJECT_STORAGE_FORCE_PATH_STYLE: z.string().default("false"),
+  OBJECT_STORAGE_AUTO_CREATE_BUCKET: z.string().default("false"),
   MEDIA_MAX_FILE_SIZE_BYTES: z.coerce.number().int().positive().default(536_870_912),
   MEDIA_ORGANIZATION_QUOTA_BYTES: z.coerce.number().int().positive().default(5_368_709_120),
   MEDIA_UNUSED_RETENTION_HOURS: z.coerce.number().int().min(1).max(720).default(24),

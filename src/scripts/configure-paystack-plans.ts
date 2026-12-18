@@ -1,5 +1,6 @@
 import { prisma } from "../database/prisma.js";
 import { PaystackApiError, PaystackClient } from "../Services/paystack-client.js";
+import { matchesPaystackAmount } from "../modules/billing/paystack-amount.js";
 
 type PlanKey = `${string}:${string}:${string}`;
 
@@ -64,7 +65,7 @@ async function main() {
     const expectedInterval = plan.interval.toLowerCase();
     if (
       providerPlan.plan_code !== code
-      || providerPlan.amount !== plan.amountMinor
+      || !matchesPaystackAmount(providerPlan.amount, plan.amountMinor)
       || providerPlan.currency !== plan.currency
       || providerPlan.interval !== expectedInterval
     ) {

@@ -10,7 +10,7 @@ import {
   PaystackTransportError,
 } from "../../Services/paystack-client.js";
 import { decryptAuthorizationCode } from "./authorization-crypto.js";
-import { getPaystackRequestedAmount } from "./paystack-amount.js";
+import { getPaystackRequestedAmount, matchesPaystackAmount, toPaystackAmount } from "./paystack-amount.js";
 import { hasPermission, type AccessGrant } from "../organizations/access-policy.js";
 
 type BillingMembership = {
@@ -274,7 +274,7 @@ export async function initializeBillingCheckout(
         action: "billing.checkout_initialized",
         resourceType: "payment_transaction",
         resourceId: transaction.id,
-        metadata: { reference, planId: plan.id, amountMinor: plan.amountMinor, currency: plan.currency },
+        metadata: { reference, planId: plan.id, amountMinor: plan.amountMinor.toString(), currency: plan.currency },
         correlationId,
       },
     });
@@ -297,7 +297,7 @@ export async function initializeBillingCheckout(
   try {
     initialized = await new PaystackClient().initializeTransaction({
       email: checkout.billingEmail,
-      amount: checkout.amountMinor,
+      amount: toPaystackAmount(checkout.amountMinor),
       currency: checkout.currency,
       reference: checkout.reference,
       plan: checkout.planCode,
@@ -449,7 +449,7 @@ async function verifyCheckoutReference(
   const providerId = verified.id;
   if (
     providerReference !== payment.internalReference
-    || amount !== payment.amountMinor
+    || !matchesPaystackAmount(amount, payment.amountMinor)
     || currency !== payment.currency
     || (typeof providerId !== "number" && typeof providerId !== "string")
   ) {
@@ -600,7 +600,7 @@ async function processRecurringCharge(
   if (
     verified.status !== "success"
     || verified.reference !== reference
-    || getPaystackRequestedAmount(verified) !== subscription.amountMinor
+    || !matchesPaystackAmount(getPaystackRequestedAmount(verified), subscription.amountMinor)
     || verified.currency !== subscription.currency
     || customer?.customer_code !== subscription.providerCustomerCode
     || (typeof providerId !== "number" && typeof providerId !== "string")
@@ -736,7 +736,7 @@ export async function processBillingWebhookEvent(eventId: string) {
         const eventAmount = typeof data?.amount === "number" ? data.amount : null;
         const eventCurrency = data?.currency;
         if (payment.status === "FAILED" || payment.status === "ABANDONED") {
-          if (eventAmount !== payment.amountMinor || eventCurrency !== payment.currency) {
+          if (!matchesPaystackAmount(eventAmount, payment.amountMinor) || eventCurrency !== payment.currency) {
             throw new AppError(
               409,
               "PAYMENT_EVENT_DETAILS_MISMATCH",

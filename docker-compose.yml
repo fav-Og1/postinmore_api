@@ -1,93 +1,283 @@
-name: digital-saturation-local
+name: postinmore
+
+# This is one Coolify Compose resource. Coolify supplies these interpolated values
+# from the Production environment; the defaults below are for local development.
+x-app-environment: &app-environment
+  NODE_ENV: ${NODE_ENV:-production}
+  APP_NAME: ${APP_NAME:-postinmore-api}
+  HOST: 0.0.0.0
+  PORT: 4000
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  API_BASE_URL: ${API_BASE_URL:-https://apis.postinmore.com}
+  APP_BASE_URL: ${APP_BASE_URL:-https://postinmore.com}
+  CORS_ORIGINS: ${CORS_ORIGINS:-https://postinmore.com}
+  RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-100}
+  RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-60000}
+  DATABASE_URL: ${DATABASE_URL:-postgresql://postgres:local_dev_password@postgres:5432/digital_saturation?schema=public}
+  REDIS_URL: ${REDIS_URL:-redis://:local_redis_password@redis:6379}
+  OBJECT_STORAGE_ENDPOINT: ${OBJECT_STORAGE_ENDPOINT:-http://seaweedfs:8333}
+  OBJECT_STORAGE_REGION: ${OBJECT_STORAGE_REGION:-us-east-1}
+  OBJECT_STORAGE_BUCKET: ${OBJECT_STORAGE_BUCKET:-digital-saturation-media}
+  OBJECT_STORAGE_ACCESS_KEY: ${OBJECT_STORAGE_ACCESS_KEY:-local_s3_access_key}
+  OBJECT_STORAGE_SECRET_KEY: ${OBJECT_STORAGE_SECRET_KEY:-local_s3_secret_key}
+  OBJECT_STORAGE_FORCE_PATH_STYLE: ${OBJECT_STORAGE_FORCE_PATH_STYLE:-true}
+  OBJECT_STORAGE_AUTO_CREATE_BUCKET: ${OBJECT_STORAGE_AUTO_CREATE_BUCKET:-false}
+  MEDIA_MAX_FILE_SIZE_BYTES: ${MEDIA_MAX_FILE_SIZE_BYTES:-536870912}
+  MEDIA_ORGANIZATION_QUOTA_BYTES: ${MEDIA_ORGANIZATION_QUOTA_BYTES:-5368709120}
+  MEDIA_UNUSED_RETENTION_HOURS: ${MEDIA_UNUSED_RETENTION_HOURS:-24}
+  MEDIA_TEMP_DIR: /tmp/postinmore-media
+  MEDIA_WORKER_CONCURRENCY: ${MEDIA_WORKER_CONCURRENCY:-2}
+  FFMPEG_PATH: /usr/local/bin/ffmpeg
+  FFPROBE_PATH: /usr/local/bin/ffprobe
+  JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Set JWT_ACCESS_SECRET in Coolify}
+  JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Set JWT_REFRESH_SECRET in Coolify}
+  OTP_HASHING_SECRET: ${OTP_HASHING_SECRET:?Set OTP_HASHING_SECRET in Coolify}
+  COOKIE_SECRET: ${COOKIE_SECRET:?Set COOKIE_SECRET in Coolify}
+  JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-15m}
+  JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-30d}
+  PASSWORD_RESET_TOKEN_TTL_MINUTES: ${PASSWORD_RESET_TOKEN_TTL_MINUTES:-30}
+  EMAIL_OTP_TTL_MINUTES: ${EMAIL_OTP_TTL_MINUTES:-10}
+  EMAIL_OTP_RESEND_COOLDOWN_SECONDS: ${EMAIL_OTP_RESEND_COOLDOWN_SECONDS:-60}
+  EMAIL_OTP_MAX_ATTEMPTS: ${EMAIL_OTP_MAX_ATTEMPTS:-5}
+  RESEND_API_KEY: ${RESEND_API_KEY:-}
+  EMAIL_FROM: ${EMAIL_FROM:-Postinmore <onboarding@example.com>}
+  PAYSTACK_SECRET_KEY: ${PAYSTACK_SECRET_KEY:-}
+  PAYSTACK_PUBLIC_KEY: ${PAYSTACK_PUBLIC_KEY:-}
+  PAYSTACK_BASE_URL: ${PAYSTACK_BASE_URL:-https://api.paystack.co}
+  PAYSTACK_CALLBACK_URL: ${PAYSTACK_CALLBACK_URL:-https://apis.postinmore.com/v1/billing/checkout/callback}
+  PAYSTACK_WEBHOOK_URL: ${PAYSTACK_WEBHOOK_URL:-https://apis.postinmore.com/v1/webhooks/paystack}
+  PAYMENT_AUTHORIZATION_ENCRYPTION_KEY: ${PAYMENT_AUTHORIZATION_ENCRYPTION_KEY:-}
+  PLATFORM_CREDENTIAL_ENCRYPTION_KEY: ${PLATFORM_CREDENTIAL_ENCRYPTION_KEY:-}
+  BILLING_DEFAULT_CURRENCY: ${BILLING_DEFAULT_CURRENCY:-NGN}
+  BILLING_GRACE_PERIOD_DAYS: ${BILLING_GRACE_PERIOD_DAYS:-7}
+  X_API_USD_NGN_RATE: ${X_API_USD_NGN_RATE:-1394.79}
+  COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
+  COOKIE_SECURE: ${COOKIE_SECURE:-true}
+  COOKIE_SAME_SITE: ${COOKIE_SAME_SITE:-lax}
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+  GOOGLE_OAUTH_REDIRECT_URI: ${GOOGLE_OAUTH_REDIRECT_URI:-https://apis.postinmore.com/v1/auth/oauth/google/callback}
+  FACEBOOK_APP_ID: ${FACEBOOK_APP_ID:-}
+  FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-}
+  FACEBOOK_OAUTH_REDIRECT_URI: ${FACEBOOK_OAUTH_REDIRECT_URI:-https://apis.postinmore.com/v1/auth/oauth/facebook/callback}
+  TIKTOK_CLIENT_KEY: ${TIKTOK_CLIENT_KEY:-}
+  TIKTOK_CLIENT_SECRET: ${TIKTOK_CLIENT_SECRET:-}
+  TIKTOK_OAUTH_REDIRECT_URI: ${TIKTOK_OAUTH_REDIRECT_URI:-https://apis.postinmore.com/v1/auth/oauth/tiktok/callback}
+  GOOGLE_CHANNEL_OAUTH_REDIRECT_URI: ${GOOGLE_CHANNEL_OAUTH_REDIRECT_URI:-https://apis.postinmore.com/v1/platform-connections/oauth/google/callback}
+  TIKTOK_CHANNEL_OAUTH_REDIRECT_URI: ${TIKTOK_CHANNEL_OAUTH_REDIRECT_URI:-https://apis.postinmore.com/v1/platform-connections/oauth/tiktok/callback}
+  LINKEDIN_CLIENT_ID: ${LINKEDIN_CLIENT_ID:-}
+  LINKEDIN_CLIENT_SECRET: ${LINKEDIN_CLIENT_SECRET:-}
+  LINKEDIN_CHANNEL_OAUTH_REDIRECT_URI: ${LINKEDIN_CHANNEL_OAUTH_REDIRECT_URI:-https://apis.postinmore.com/v1/platform-connections/oauth/linkedin/callback}
+  X_OAUTH_CLIENT_ID: ${X_OAUTH_CLIENT_ID:-}
+  X_OAUTH_CLIENT_SECRET: ${X_OAUTH_CLIENT_SECRET:-}
+  X_CHANNEL_OAUTH_REDIRECT_URI: ${X_CHANNEL_OAUTH_REDIRECT_URI:-https://apis.postinmore.com/v1/platform-connections/oauth/x/callback}
+  POST_FOR_ME_CALLBACK_URL: ${POST_FOR_ME_CALLBACK_URL:-https://apis.postinmore.com/v1/platform-connections/post-for-me/callback}
+  POST_FOR_ME_WEBHOOK_URL: ${POST_FOR_ME_WEBHOOK_URL:-https://apis.postinmore.com/v1/platform-connections/post-for-me/webhook}
+  POST_FOR_ME_WEBHOOK_SECRET: ${POST_FOR_ME_WEBHOOK_SECRET:-}
+  POST_FOR_ME_API_BASE_URL: ${POST_FOR_ME_API_BASE_URL:-https://api.postforme.dev}
+  POST_FOR_ME_API_KEY: ${POST_FOR_ME_API_KEY:-}
+
+configs:
+  seaweed_s3_config:
+    content: |
+      {
+        "identities": [
+          {
+            "name": "postinmore-app",
+            "credentials": [{
+              "accessKey": "${OBJECT_STORAGE_ACCESS_KEY:-local_s3_access_key}",
+              "secretKey": "${OBJECT_STORAGE_SECRET_KEY:-local_s3_secret_key}"
+            }],
+            "actions": [
+              "Read:${OBJECT_STORAGE_BUCKET:-digital-saturation-media}",
+              "List:${OBJECT_STORAGE_BUCKET:-digital-saturation-media}",
+              "Tagging:${OBJECT_STORAGE_BUCKET:-digital-saturation-media}",
+              "Write:${OBJECT_STORAGE_BUCKET:-digital-saturation-media}"
+            ]
+          },
+          {
+            "name": "postinmore-bucket-bootstrap",
+            "credentials": [{
+              "accessKey": "${SEAWEEDFS_ADMIN_ACCESS_KEY:-local_s3_admin_key}",
+              "secretKey": "${SEAWEEDFS_ADMIN_SECRET_KEY:-local_s3_admin_secret}"
+            }],
+            "actions": ["Admin"]
+          }
+        ]
+      }
 
 services:
   postgres:
     image: postgres:17
-    container_name: digital-saturation-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_dev_password}
       POSTGRES_DB: ${POSTGRES_DB:-digital_saturation}
+    # Local host access only. Coolify workloads use the private Compose network.
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-digital_saturation}"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10
 
   redis:
     image: redis:7-alpine
-    container_name: digital-saturation-redis
     restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-local_redis_password}
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
     ports:
-      - "${REDIS_PORT:-6379}:6379"
-    command: ["redis-server", "--appendonly", "yes"]
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 10
-  seaweedfs:
-     image: chrislusf/seaweedfs:4.55
-     container_name: digital-saturation-seaweedfs
-     restart: unless-stopped
-     environment:
-       AWS_ACCESS_KEY_ID: ${OBJECT_STORAGE_ACCESS_KEY:-local_s3_access_key}
-       AWS_SECRET_ACCESS_KEY: ${OBJECT_STORAGE_SECRET_KEY:-local_s3_secret_key}
-     command: ["server", "-s3", "-dir=/data", "-s3.port=8333", "-ip=0.0.0.0"]
-     ports:
-       - "${OBJECT_STORAGE_PORT:-8333}:8333"
-     volumes:
-       - object_storage_data:/data
 
-  media-worker:
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.55
+    restart: unless-stopped
+    command: ["server", "-s3", "-s3.config=/etc/seaweedfs/s3.json", "-dir=/data", "-s3.port=8333", "-ip=0.0.0.0"]
+    # Keep the S3 endpoint private at the host firewall; route a public HTTPS
+    # media hostname through Coolify's proxy when browser uploads are enabled.
+    ports:
+      - "127.0.0.1:${OBJECT_STORAGE_PORT:-8333}:8333"
+    expose:
+      - "8333"
+    volumes:
+      - object_storage_data:/data
+    configs:
+      - source: seaweed_s3_config
+        target: /etc/seaweedfs/s3.json
+        mode: 0400
+
+  storage-init:
+    image: amazon/aws-cli:2
+    restart: "no"
+    environment:
+      AWS_ACCESS_KEY_ID: ${SEAWEEDFS_ADMIN_ACCESS_KEY:-local_s3_admin_key}
+      AWS_SECRET_ACCESS_KEY: ${SEAWEEDFS_ADMIN_SECRET_KEY:-local_s3_admin_secret}
+      AWS_DEFAULT_REGION: ${OBJECT_STORAGE_REGION:-us-east-1}
+      OBJECT_STORAGE_BUCKET: ${OBJECT_STORAGE_BUCKET:-digital-saturation-media}
+    entrypoint: ["/bin/sh", "-c"]
+    command: >-
+      for attempt in $(seq 1 30); do
+        if aws --endpoint-url http://seaweedfs:8333 s3api head-bucket --bucket "$${OBJECT_STORAGE_BUCKET}" >/dev/null 2>&1; then exit 0; fi;
+        sleep 2;
+      done;
+      aws --endpoint-url http://seaweedfs:8333 s3api create-bucket --bucket "$${OBJECT_STORAGE_BUCKET}"
+    depends_on:
+      seaweedfs:
+        condition: service_started
+
+  api:
+    image: postinmore-api:${IMAGE_TAG:-local}
     build:
       context: .
-      dockerfile: Dockerfile.media
-      args:
-        HTTP_PROXY: ${HTTP_PROXY:-}
-        HTTPS_PROXY: ${HTTPS_PROXY:-}
-        NO_PROXY: ${NO_PROXY:-}
-    image: postinmore-media-worker:local
+      dockerfile: Dockerfile
     restart: unless-stopped
     init: true
-    stop_grace_period: 2m
-    environment:
-      NODE_ENV: production
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-local_dev_password}@postgres:5432/${POSTGRES_DB:-digital_saturation}?schema=public
-      REDIS_URL: redis://redis:6379
-      OBJECT_STORAGE_ENDPOINT: http://seaweedfs:8333
-      OBJECT_STORAGE_REGION: ${OBJECT_STORAGE_REGION:-us-east-1}
-      OBJECT_STORAGE_BUCKET: ${OBJECT_STORAGE_BUCKET:-digital-saturation-media}
-      OBJECT_STORAGE_ACCESS_KEY: ${OBJECT_STORAGE_ACCESS_KEY:-local_s3_access_key}
-      OBJECT_STORAGE_SECRET_KEY: ${OBJECT_STORAGE_SECRET_KEY:-local_s3_secret_key}
-      OBJECT_STORAGE_FORCE_PATH_STYLE: "true"
-      FFMPEG_PATH: /usr/local/bin/ffmpeg
-      FFPROBE_PATH: /usr/local/bin/ffprobe
-      MEDIA_TEMP_DIR: /tmp/postinmore-media
-      MEDIA_WORKER_CONCURRENCY: ${MEDIA_WORKER_CONCURRENCY:-2}
-      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Set JWT_ACCESS_SECRET in .env}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Set JWT_REFRESH_SECRET in .env}
-      OTP_HASHING_SECRET: ${OTP_HASHING_SECRET:?Set OTP_HASHING_SECRET in .env}
-      COOKIE_SECRET: ${COOKIE_SECRET:?Set COOKIE_SECRET in .env}
+    stop_grace_period: 45s
+    environment: *app-environment
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-      seaweedfs:
-        condition: service_started
+      db-migrate:
+        condition: service_completed_successfully
+      storage-init:
+        condition: service_completed_successfully
+    expose:
+      - "4000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  publishing-worker:
+    image: postinmore-api:${IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["node", "dist/src/workers/publishing.worker.js"]
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 2m
+    environment: *app-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      db-migrate:
+        condition: service_completed_successfully
+      storage-init:
+        condition: service_completed_successfully
+
+  billing-worker:
+    image: postinmore-api:${IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["node", "dist/src/workers/billing.worker.js"]
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 2m
+    environment: *app-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      db-migrate:
+        condition: service_completed_successfully
+
+  media-worker:
+    image: postinmore-media-worker:${IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: Dockerfile.media
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 2m
+    environment: *app-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      db-migrate:
+        condition: service_completed_successfully
+      storage-init:
+        condition: service_completed_successfully
     tmpfs:
       - /tmp/postinmore-media:rw,noexec,nosuid,size=2g,uid=1000,gid=1000,mode=0700
+
+  # The API and worker services wait until Prisma migrations complete.
+  db-migrate:
+    image: postinmore-api-migrate:${IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: build
+    command: ["npm", "run", "db:deploy"]
+    restart: "no"
+    environment: *app-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
 
 volumes:
   postgres_data:
   redis_data:
   object_storage_data:
-

@@ -57,22 +57,44 @@ export class S3StorageProvider implements StorageProvider {
   async ensureBucket(bucket: string) {
     const existing = this.bucketSetup.get(bucket);
     if (existing) return existing;
+
     const setup = (async () => {
-      try { await this.client.send(new HeadBucketCommand({ Bucket: bucket })); return; }
-      catch (error) {
+      try {
+        await this.client.send(new HeadBucketCommand({ Bucket: bucket }));
+        return;
+      } catch (error) {
         const name = (error as { name?: string }).name;
         const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
-        if (status !== 404 && name !== "NotFound" && name !== "NoSuchBucket") throw error;
+
+        // Only treat an explicit missing-bucket response as permission to create.
+        // A 403 or other error may indicate incorrect credentials or permissions.
+        if (status !== 404 && name !== "NotFound" && name !== "NoSuchBucket") {
+          throw error;
+        }
       }
-      try { await this.client.send(new CreateBucketCommand({ Bucket: bucket })); }
-      catch {
-        // Another API instance may have created the bucket after the initial HEAD.
+
+      if (env.OBJECT_STORAGE_AUTO_CREATE_BUCKET.toLowerCase() !== "true") {
+        throw new Error(`Object storage bucket "${bucket}" does not exist and automatic creation is disabled`);
+      }
+
+      try {
+        await this.client.send(new CreateBucketCommand({ Bucket: bucket }));
+      } catch {
+        // Another API instance may have created the bucket concurrently.
         await this.client.send(new HeadBucketCommand({ Bucket: bucket }));
       }
     })();
+
     this.bucketSetup.set(bucket, setup);
-    try { await setup; } catch (error) { this.bucketSetup.delete(bucket); throw error; }
+
+    try {
+      await setup;
+    } catch (error) {
+      this.bucketSetup.delete(bucket);
+      throw error;
+    }
   }
+
 
   async createUploadUrl(bucket: string, key: string, mimeType: string, size: number) {
     return getSignedUrl(this.client, new PutObjectCommand({

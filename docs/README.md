@@ -35,3 +35,4 @@ The `NN-` prefix is the documentation order. The title and source section refere
 | 11 | [Content engine foundation](11-content-engine-foundation.md) | Master 6-18, 20-24 |
 | 12 | [Content engine frontend contract](12-content-engine-frontend-contract.md) | Frontend contract for content, connections, scheduling, and publishing |
 | 13 | [Post for Me integration](13-post-for-me-integration.md) | Facebook and Instagram OAuth, publishing, reconciliation, and membership UI context |
+| 14 | [Production deployment and architecture assessment](14-production-deployment-architecture.md) | Repository-verified production topology, Coolify setup, storage decision, environment configuration, migration procedure, and launch blockers |

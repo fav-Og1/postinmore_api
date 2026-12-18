@@ -24,14 +24,14 @@ This is an architecture and deployment planning document. The highest priority p
 | Database | PostgreSQL through Prisma 7 and `@prisma/adapter-pg` (`src/database/prisma.ts`, `prisma7.config.ts`) | `DATABASE_URL`; migrations in `prisma/migrations`. No PostgreSQL extension statements were found in migration SQL. |
 | Jobs | BullMQ 6 over ioredis 6 (`src/modules/*/*.queue.ts`) | Redis is required by readiness and queue workers. |
 | Media | AWS SDK S3 commands and presigned URLs (`src/modules/media/storage.ts`) | Requires S3-compatible object storage and a reachable HTTPS media URL for PostForMe. |
-| Media processing | Separate `src/workers/media.worker.ts`; FFmpeg/FFprobe and Sharp | `Dockerfile.media` is a non-root Node 24 runtime with FFmpeg/FFprobe. |
+| Media processing | Separate `src/workers/media.worker.ts`; FFmpeg/FFprobe and Sharp | The shared non-root API image includes FFmpeg/FFprobe for the media worker. |
 | Social platforms | PostForMe for Facebook/Instagram; native OAuth/publishing code for TikTok, X, LinkedIn, YouTube | Provider credentials, redirect URLs, platform review/quotas, and content policies apply independently. |
 | Billing | Paystack client, webhook route, billing queue/lifecycle in `src/modules/billing` | Webhooks must reach public HTTPS API; set Paystack production keys/callbacks and validate supported currency/merchant configuration with Paystack. |
 | Email | Resend client in identity/email code | Needed for OTP and account lifecycle mail. |
 | Security middleware | Helmet, CORS allowlist, cookie parser, Fastify rate limit; request log redaction in `src/app.ts` | Configure the real frontend origin and secrets; proxy trust settings should be reviewed when enabling IP-based controls behind Traefik. |
 | Tests | Vitest under `tests/` | Existing tests do not establish production readiness or validate external accounts. |
 
-Production-critical files include `src/server.ts`, `src/app.ts`, `src/config/env.ts`, `src/database/*`, `src/modules/*/*.queue.ts`, `src/modules/media/*`, `src/modules/publishing/*`, `src/modules/billing/*`, `prisma/schema.prisma`, migrations, and `Dockerfile.media`. `docker-compose.yml` is a **local development stack**, not a production manifest. `.env.example` is a configuration reference; `.env` is private and is intentionally not reproduced here.
+Production-critical files include `src/server.ts`, `src/app.ts`, `src/config/env.ts`, `src/database/*`, `src/modules/*/*.queue.ts`, `src/modules/media/*`, `src/modules/publishing/*`, `src/modules/billing/*`, `prisma/schema.prisma`, migrations, `Dockerfile`, and `docker-compose.yml`. `.env.example` is a configuration reference; `.env` is private and is intentionally not reproduced here.
 
 ## Runtime architecture
 
@@ -96,7 +96,7 @@ Create one Coolify Compose resource from the repository root. The Compose servic
 |---|---|---|
 | `api` | `Dockerfile`, Node 24 production runtime | Internal port 4000; route `apis.postinmore.com` through Coolify proxy. |
 | `publishing-worker`, `billing-worker` | Same API image, dedicated process entry points | No public routes; use shared Production environment and private network. |
-| `media-worker` | `Dockerfile.media` | No public route; 2 GiB tmpfs for processing scratch by default; tune concurrency for VPS RAM. |
+| `media-worker` | Same API image, media process entry point | No public route; 2 GiB tmpfs for processing scratch by default; tune concurrency for VPS RAM. |
 | `postgres` | PostgreSQL 17 | Persistent named volume; host port bound to loopback only; off-host encrypted backups. |
 | `redis` | Redis 7 | Persistent named volume, password required, host port bound to loopback only. |
 | `seaweedfs` | SeaweedFS S3 API | Persistent named volume; S3 port bound to loopback and exposed only through Coolify's HTTPS proxy route if browser uploads are enabled. |
@@ -201,7 +201,7 @@ No critical vulnerability was proven solely from static inspection, and this is 
 
 ## Source files
 
-- [Package and scripts](../package.json), [Coolify Compose stack](../docker-compose.yml), [API Dockerfile](../Dockerfile), [media Dockerfile](../Dockerfile.media)
+- [Package and scripts](../package.json), [Coolify Compose stack](../docker-compose.yml), [shared API and worker Dockerfile](../Dockerfile)
 - [API bootstrap](../src/server.ts), [Fastify app](../src/app.ts), [environment schema](../src/config/env.ts), [worker entry points](../src/workers/)
 - [Media storage contract and S3 provider](../src/modules/media/storage.ts), [media lifecycle](../src/modules/media/media.service.ts), [media worker](../src/workers/media.worker.ts)
 - [Publishing worker](../src/modules/publishing/publishing.queue.ts), [billing workers](../src/modules/billing/billing.queue.ts)

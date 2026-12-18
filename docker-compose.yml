@@ -77,6 +77,11 @@ x-app-environment: &app-environment
   POST_FOR_ME_API_BASE_URL: ${POST_FOR_ME_API_BASE_URL:-https://api.postforme.dev}
   POST_FOR_ME_API_KEY: ${POST_FOR_ME_API_KEY:-}
 
+x-build-args: &build-args
+  HTTP_PROXY: ${HTTP_PROXY:-}
+  HTTPS_PROXY: ${HTTPS_PROXY:-}
+  NO_PROXY: ${NO_PROXY:-}
+
 configs:
   seaweed_s3_config:
     content: |
@@ -132,7 +137,7 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-local_redis_password}
     command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
     ports:
-      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6380}:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -156,23 +161,29 @@ services:
     configs:
       - source: seaweed_s3_config
         target: /etc/seaweedfs/s3.json
-        mode: 0400
+        mode: 0444
 
   storage-init:
-    image: amazon/aws-cli:2
+    image: amazon/aws-cli:2.44.3
     restart: "no"
     environment:
       AWS_ACCESS_KEY_ID: ${SEAWEEDFS_ADMIN_ACCESS_KEY:-local_s3_admin_key}
       AWS_SECRET_ACCESS_KEY: ${SEAWEEDFS_ADMIN_SECRET_KEY:-local_s3_admin_secret}
       AWS_DEFAULT_REGION: ${OBJECT_STORAGE_REGION:-us-east-1}
       OBJECT_STORAGE_BUCKET: ${OBJECT_STORAGE_BUCKET:-digital-saturation-media}
-    entrypoint: ["/bin/sh", "-c"]
-    command: >-
-      for attempt in $(seq 1 30); do
-        if aws --endpoint-url http://seaweedfs:8333 s3api head-bucket --bucket "$${OBJECT_STORAGE_BUCKET}" >/dev/null 2>&1; then exit 0; fi;
-        sleep 2;
-      done;
-      aws --endpoint-url http://seaweedfs:8333 s3api create-bucket --bucket "$${OBJECT_STORAGE_BUCKET}"
+    entrypoint: ["/bin/sh"]
+    command:
+      - "-c"
+      - |
+        i=0
+        while [ "$$i" -lt 30 ]; do
+          if aws --endpoint-url http://seaweedfs:8333 s3api head-bucket --bucket "$$OBJECT_STORAGE_BUCKET" >/dev/null 2>&1; then
+            exit 0
+          fi
+          i=$$((i + 1))
+          sleep 2
+        done
+        aws --endpoint-url http://seaweedfs:8333 s3api create-bucket --bucket "$$OBJECT_STORAGE_BUCKET"
     depends_on:
       seaweedfs:
         condition: service_started
@@ -182,6 +193,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args: *build-args
     restart: unless-stopped
     init: true
     stop_grace_period: 45s
@@ -195,8 +207,8 @@ services:
         condition: service_completed_successfully
       storage-init:
         condition: service_completed_successfully
-    expose:
-      - "4000"
+    ports:
+      - "127.0.0.1:${API_PORT:-4000}:4000"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 30s
@@ -209,6 +221,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args: *build-args
     command: ["node", "dist/src/workers/publishing.worker.js"]
     restart: unless-stopped
     init: true
@@ -229,6 +242,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args: *build-args
     command: ["node", "dist/src/workers/billing.worker.js"]
     restart: unless-stopped
     init: true
@@ -243,10 +257,12 @@ services:
         condition: service_completed_successfully
 
   media-worker:
-    image: postinmore-media-worker:${IMAGE_TAG:-local}
+    image: postinmore-api:${IMAGE_TAG:-local}
     build:
       context: .
-      dockerfile: Dockerfile.media
+      dockerfile: Dockerfile
+      args: *build-args
+    command: ["node", "dist/src/workers/media.worker.js"]
     restart: unless-stopped
     init: true
     stop_grace_period: 2m
@@ -270,6 +286,7 @@ services:
       context: .
       dockerfile: Dockerfile
       target: build
+      args: *build-args
     command: ["npm", "run", "db:deploy"]
     restart: "no"
     environment: *app-environment

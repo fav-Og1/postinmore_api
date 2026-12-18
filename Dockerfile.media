@@ -1,7 +1,8 @@
-FROM node:24-bookworm-slim AS build
+FROM node:24-bookworm AS node-base
+
+FROM node-base AS build
 WORKDIR /app
 ENV FFMPEG_BIN=/bin/true
-
 COPY package.json package-lock.json ./
 COPY .npmrc ./
 RUN npm ci
@@ -12,21 +13,19 @@ COPY prisma7.config.ts tsconfig.json ./
 COPY src ./src
 RUN npm run db:generate && npm run build
 
-FROM node:24-bookworm-slim AS deps
+FROM node-base AS deps
 WORKDIR /app
 ENV FFMPEG_BIN=/bin/true
-
 COPY package.json package-lock.json ./
 COPY .npmrc ./
 RUN npm ci --omit=dev && mkdir -p /tmp/postinmore-media && chown node:node /tmp/postinmore-media
 
 FROM ghcr.io/binmgr/ffmpeg:9.1 AS ffmpeg
 
-FROM node:24-bookworm-slim AS runtime
+FROM node-base AS runtime
 ENV NODE_ENV=production \
     MEDIA_TEMP_DIR=/tmp/postinmore-media
 WORKDIR /app
-
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --from=build --chown=node:node /app/src/generated ./dist/src/generated
 COPY --from=deps --chown=node:node /app/node_modules ./node_modules

@@ -31,6 +31,7 @@ export const contentRoutes: FastifyPluginAsync = async (app) => {
           cursor: { type: "string", format: "uuid" },
           limit: { type: "integer", minimum: 1, maximum: 100, default: 25 },
           view: { type: "string", enum: ["library", "calendar", "approvals", "scheduled", "publishing-history"], default: "library" },
+          scope: { type: "string", enum: ["ORGANIZATION"] },
           status: { type: "string", enum: ["DRAFT", "AWAITING_REVIEW", "APPROVED", "SCHEDULED", "PUBLISHING", "PARTIALLY_PUBLISHED", "PUBLISHED", "FAILED", "CANCELLED"] },
           from: { type: "string", format: "date" }, to: { type: "string", format: "date" }, timeZone: { type: "string", default: "UTC" },
         },

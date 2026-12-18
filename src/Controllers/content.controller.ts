@@ -61,6 +61,7 @@ export async function listContentController(request: FastifyRequest, reply: Fast
     cursor: z.string().uuid().optional(),
     limit: z.coerce.number().int().min(1).max(100).default(25),
     view: z.enum(["library", "calendar", "approvals", "scheduled", "publishing-history"]).default("library"),
+    scope: z.literal("ORGANIZATION").optional(),
     status: z.enum(ContentStatus).optional(),
     from: z.string().refine(isValidCalendarDate, "from must be a valid YYYY-MM-DD date").optional(),
     to: z.string().refine(isValidCalendarDate, "to must be a valid YYYY-MM-DD date").optional(),

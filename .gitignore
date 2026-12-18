@@ -19,3 +19,4 @@ Thumbs.db
 
 # Local SeaweedFS credentials
 config/seaweedfs/s3.json
+.env.compose

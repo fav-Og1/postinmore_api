@@ -44,8 +44,8 @@ x-app-environment: &app-environment
   PAYSTACK_SECRET_KEY: ${PAYSTACK_SECRET_KEY:-}
   PAYSTACK_PUBLIC_KEY: ${PAYSTACK_PUBLIC_KEY:-}
   PAYSTACK_BASE_URL: ${PAYSTACK_BASE_URL:-https://api.paystack.co}
-  PAYSTACK_CALLBACK_URL: ${PAYSTACK_CALLBACK_URL:-https://apis.postinmore.com/v1/billing/checkout/callback}
-  PAYSTACK_WEBHOOK_URL: ${PAYSTACK_WEBHOOK_URL:-https://apis.postinmore.com/v1/webhooks/paystack}
+  PAYSTACK_CALLBACK_URL: ${PAYSTACK_CALLBACK_URL:-${API_BASE_URL:-https://apis.postinmore.com}/v1/billing/checkout/callback}
+  PAYSTACK_WEBHOOK_URL: ${PAYSTACK_WEBHOOK_URL:-${API_BASE_URL:-https://apis.postinmore.com}/v1/webhooks/paystack}
   PAYMENT_AUTHORIZATION_ENCRYPTION_KEY: ${PAYMENT_AUTHORIZATION_ENCRYPTION_KEY:-}
   PLATFORM_CREDENTIAL_ENCRYPTION_KEY: ${PLATFORM_CREDENTIAL_ENCRYPTION_KEY:-}
   BILLING_DEFAULT_CURRENCY: ${BILLING_DEFAULT_CURRENCY:-NGN}
@@ -56,21 +56,21 @@ x-app-environment: &app-environment
   COOKIE_SAME_SITE: ${COOKIE_SAME_SITE:-lax}
   GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
   GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
-  GOOGLE_OAUTH_REDIRECT_URI: ${GOOGLE_OAUTH_REDIRECT_URI:-https://apis.postinmore.com/v1/auth/oauth/google/callback}
+  GOOGLE_OAUTH_REDIRECT_URI: ${GOOGLE_OAUTH_REDIRECT_URI:-${API_BASE_URL:-https://apis.postinmore.com}/v1/auth/oauth/google/callback}
   FACEBOOK_APP_ID: ${FACEBOOK_APP_ID:-}
   FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-}
-  FACEBOOK_OAUTH_REDIRECT_URI: ${FACEBOOK_OAUTH_REDIRECT_URI:-https://apis.postinmore.com/v1/auth/oauth/facebook/callback}
+  FACEBOOK_OAUTH_REDIRECT_URI: ${FACEBOOK_OAUTH_REDIRECT_URI:-${API_BASE_URL:-https://apis.postinmore.com}/v1/auth/oauth/facebook/callback}
   TIKTOK_CLIENT_KEY: ${TIKTOK_CLIENT_KEY:-}
   TIKTOK_CLIENT_SECRET: ${TIKTOK_CLIENT_SECRET:-}
-  TIKTOK_OAUTH_REDIRECT_URI: ${TIKTOK_OAUTH_REDIRECT_URI:-https://apis.postinmore.com/v1/auth/oauth/tiktok/callback}
-  GOOGLE_CHANNEL_OAUTH_REDIRECT_URI: ${GOOGLE_CHANNEL_OAUTH_REDIRECT_URI:-https://apis.postinmore.com/v1/platform-connections/oauth/google/callback}
-  TIKTOK_CHANNEL_OAUTH_REDIRECT_URI: ${TIKTOK_CHANNEL_OAUTH_REDIRECT_URI:-https://apis.postinmore.com/v1/platform-connections/oauth/tiktok/callback}
+  TIKTOK_OAUTH_REDIRECT_URI: ${TIKTOK_OAUTH_REDIRECT_URI:-${API_BASE_URL:-https://apis.postinmore.com}/v1/auth/oauth/tiktok/callback}
+  GOOGLE_CHANNEL_OAUTH_REDIRECT_URI: ${GOOGLE_CHANNEL_OAUTH_REDIRECT_URI:-${API_BASE_URL:-https://apis.postinmore.com}/v1/platform-connections/oauth/google/callback}
+  TIKTOK_CHANNEL_OAUTH_REDIRECT_URI: ${TIKTOK_CHANNEL_OAUTH_REDIRECT_URI:-${API_BASE_URL:-https://apis.postinmore.com}/v1/platform-connections/oauth/tiktok/callback}
   LINKEDIN_CLIENT_ID: ${LINKEDIN_CLIENT_ID:-}
   LINKEDIN_CLIENT_SECRET: ${LINKEDIN_CLIENT_SECRET:-}
-  LINKEDIN_CHANNEL_OAUTH_REDIRECT_URI: ${LINKEDIN_CHANNEL_OAUTH_REDIRECT_URI:-https://apis.postinmore.com/v1/platform-connections/oauth/linkedin/callback}
+  LINKEDIN_CHANNEL_OAUTH_REDIRECT_URI: ${LINKEDIN_CHANNEL_OAUTH_REDIRECT_URI:-${API_BASE_URL:-https://apis.postinmore.com}/v1/platform-connections/oauth/linkedin/callback}
   X_OAUTH_CLIENT_ID: ${X_OAUTH_CLIENT_ID:-}
   X_OAUTH_CLIENT_SECRET: ${X_OAUTH_CLIENT_SECRET:-}
-  X_CHANNEL_OAUTH_REDIRECT_URI: ${X_CHANNEL_OAUTH_REDIRECT_URI:-https://apis.postinmore.com/v1/platform-connections/oauth/x/callback}
+  X_CHANNEL_OAUTH_REDIRECT_URI: ${X_CHANNEL_OAUTH_REDIRECT_URI:-${API_BASE_URL:-https://apis.postinmore.com}/v1/platform-connections/oauth/x/callback}
   POST_FOR_ME_CALLBACK_URL: ${POST_FOR_ME_CALLBACK_URL:-https://apis.postinmore.com/v1/platform-connections/post-for-me/callback}
   POST_FOR_ME_WEBHOOK_URL: ${POST_FOR_ME_WEBHOOK_URL:-https://apis.postinmore.com/v1/platform-connections/post-for-me/webhook}
   POST_FOR_ME_WEBHOOK_SECRET: ${POST_FOR_ME_WEBHOOK_SECRET:-}

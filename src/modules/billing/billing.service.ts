@@ -65,10 +65,12 @@ export async function listBillingPlans() {
       paystackPlanCode: true,
     },
   });
-  return plans.map(({ paystackPlanCode, ...plan }) => {
+  return plans.map(({ paystackPlanCode, amountMinor, sourceNgnAmountMinor, ...plan }) => {
     const { minMembers, maxMembers } = plan;
     return {
       ...plan,
+      amountMinor: toPaystackAmount(amountMinor),
+      sourceNgnAmountMinor: sourceNgnAmountMinor === null ? null : toPaystackAmount(sourceNgnAmountMinor),
       name: plan.name,
       minMembers,
       maxMembers,
@@ -1082,7 +1084,10 @@ export async function getBillingOverview(userId: string, organizationId: string)
     prisma.membership.count({ where: { organizationId, status: "ACTIVE" } }),
   ]);
   return {
-    subscription,
+    subscription: {
+      ...subscription,
+      amountMinor: subscription.amountMinor === null ? null : toPaystackAmount(subscription.amountMinor),
+    },
     entitlements,
     usage: {
       activeMemberCount,

@@ -10,7 +10,7 @@ ENV FFMPEG_BIN=/bin/true \
     DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build?schema=public
 
 COPY package.json package-lock.json .npmrc ./
-RUN --mount=type=cache,target=/root/.npm npm ci --fetch-retries=5 --fetch-timeout=300000
+RUN --mount=type=cache,target=/root/.npm npm ci --include=dev --fetch-retries=5 --fetch-timeout=300000
 
 COPY prisma ./prisma
 COPY prisma7.config.ts tsconfig.json ./

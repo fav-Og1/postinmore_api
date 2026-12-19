@@ -2,12 +2,13 @@ import type { ExternalPlatform } from "../../generated/prisma/client.js";
 import { ProviderOperationError, type PlatformAdapter, type ProviderPublishInput, type ProviderPublishResult } from "./provider.contract.js";
 import { postForMeClient } from "./post-for-me.client.js";
 
-export class PostForMeMetaAdapter implements PlatformAdapter {
+export class PostForMeAdapter implements PlatformAdapter {
   readonly platform: ExternalPlatform;
-  constructor(platform: "FACEBOOK" | "INSTAGRAM") { this.platform = platform; }
+  constructor(platform: "FACEBOOK" | "INSTAGRAM" | "TIKTOK") { this.platform = platform; }
 
   async publish(input: ProviderPublishInput): Promise<ProviderPublishResult> {
     if (input.provider !== "POST_FOR_ME" || !input.externalAccountId || !input.publishingJobId) throw new ProviderOperationError("POST_FOR_ME_ACCOUNT_INVALID", "The Post for Me account mapping is missing", false);
+    if (this.platform === "TIKTOK" && (input.media.length !== 1 || !input.media[0]!.mimeType.startsWith("video/"))) throw new ProviderOperationError("TIKTOK_VIDEO_REQUIRED", "Post for Me TikTok publishing requires exactly one video", false);
     for (const media of input.media) if (!media.accessUrl.startsWith("https://")) throw new ProviderOperationError("POST_FOR_ME_MEDIA_URL_INVALID", "Publishing media must be available over HTTPS", false);
     const post = await postForMeClient.createPost({ externalId: input.publishingJobId, caption: input.text, accountId: input.externalAccountId, media: input.media.map((item, index) => ({ url: item.accessUrl, index })) });
     const status = typeof post.status === "string" ? post.status : "processing";

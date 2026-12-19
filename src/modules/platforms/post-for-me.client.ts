@@ -19,8 +19,14 @@ export class PostForMeClient {
     return body;
   }
 
-  async getAuthorizationUrl(platform: "facebook" | "instagram", externalId: string) {
-    const result = await this.request("/v1/social-accounts/auth-url", { method: "POST", body: JSON.stringify({ platform, external_id: externalId }) });
+  async getAuthorizationUrl(platform: "facebook" | "instagram" | "tiktok", externalId: string) {
+    const platformData = platform === "instagram"
+      ? { instagram: { connection_type: "facebook" } }
+      : platform === "tiktok" ? { tiktok: {} } : undefined;
+    const result = await this.request("/v1/social-accounts/auth-url", {
+      method: "POST",
+      body: JSON.stringify({ platform, external_id: externalId, ...(platformData ? { platform_data: platformData } : {}) }),
+    });
     const value = (result.data && typeof result.data === "object" ? result.data : result) as Json;
     if (typeof value.url !== "string" || !value.url.startsWith("https://")) throw new ProviderOperationError("POST_FOR_ME_AUTH_URL_INVALID", "Post for Me did not return a valid authorization URL", false);
     return value.url;

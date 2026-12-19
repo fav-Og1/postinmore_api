@@ -1,48 +1,41 @@
 # 09. Local Development
 
-**Source references:** Master Backend Prompt §2; Paystack Prompt §20; repository setup.
+The local environment layers `docker-compose.dev.yml` over the production baseline in `docker-compose.yml`. This keeps local services and bind mounts out of the Coolify deployment.
 
 ## Prerequisites
 
-- Node.js 24 LTS with npm
-- Docker Desktop with Compose v2
+- Docker Desktop with Docker Compose v2
 - Git
 
-## Start dependencies
+## Start the full local stack
 
-The project targets Node.js 24 LTS (`.nvmrc`). The preinstalled shell used for the initial compile/test pass had Node.js 22.14; it is below the project runtime target. Install Node 24 before running the service locally.
-
-The root Compose stack can run the API, publishing worker, billing worker, media worker, and local dependencies together. Keep its interpolation values separate from `.env`, which is used when the API is run directly on the host:
+Copy the local-only interpolation template once, then start all dependencies and application processes:
 
 ```powershell
 Copy-Item compose.env.example .env.compose
-docker compose --env-file .env.compose up -d postgres redis seaweedfs
-docker compose --env-file .env.compose up -d --build api publishing-worker billing-worker media-worker
-docker compose --env-file .env.compose ps
+docker compose --env-file .env.compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 ```
 
-The Compose API is available at `http://localhost:4000`; PostgreSQL and Redis host ports bind to loopback. The example Compose secrets and passwords are development-only. SeaweedFS uses separate bucket-scoped application and admin identities and stores files in the `object_storage_data` volume. The Compose S3 endpoint is internal to Docker; use the host-based API workflow below for browser-to-local media upload testing.
+The API listens at `http://localhost:4000`. PostgreSQL binds to `localhost:5432`, Redis to `localhost:6380` by default, and SeaweedFS S3 to `localhost:8333`. The API and media worker use the internal Compose address `http://seaweedfs:8333`. `storage-init` creates the configured local bucket before the API and media worker start.
 
-For the host-based API development workflow in PowerShell:
+The API, publishing worker, billing worker, and media worker run under `tsx watch`; editing TypeScript source restarts the affected process. The local development image includes FFmpeg and FFprobe. The generated Prisma client is held in one shared named volume, separate from the host source mount. After changing the Prisma schema, regenerate the client with:
 
 ```powershell
-Copy-Item .env.example .env
-npm ci
-docker compose up -d postgres redis seaweedfs
-docker compose ps
-npm run db:generate
-npm run db:deploy
-Copy-Item compose.env.example .env.compose
-docker compose --env-file .env.compose up -d --build media-worker
-npm run dev
+docker compose --env-file .env.compose -f docker-compose.yml -f docker-compose.dev.yml exec api npm run db:generate
 ```
 
-For the host-based workflow, the API runs on Windows (default `127.0.0.1:4000`). PostgreSQL is `localhost:5432`, Redis `localhost:6379`, and the SeaweedFS S3 endpoint is `http://localhost:8333`. The media worker reads `.env.compose` and connects to those services over the Compose network. Change ports and local credentials in the matching env file if occupied. Persisted data lives in Compose named volumes; `docker compose down` keeps it, while `docker compose down -v` deletes it.
+For later starts, run the same Compose command. `--build` is needed after Dockerfile, dependency, or Compose changes; it is not required after ordinary source edits. Stop the stack while preserving PostgreSQL, Redis, and SeaweedFS data with:
 
-## Runtime configuration
+```powershell
+docker compose --env-file .env.compose -f docker-compose.yml -f docker-compose.dev.yml down
+```
 
-Copy `.env.example` to `.env`, replace development secrets with random local-only values, and use Paystack test keys. Do not commit `.env` or use production keys locally. Create the bucket named by `OBJECT_STORAGE_BUCKET` using AWS CLI against `http://localhost:8333` before exercising media upload. SeaweedFS accepts S3-compatible requests; set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in the shell to the same values as the object-storage entries in `.env`. Resend and platform provider keys are needed to complete verification email flows.
+Do not add `-v` when stopping if you want to keep the named data volumes. The local example credentials and encryption keys are development-only and must not be used in production.
 
-## Current scaffold status
+## Storage configuration
 
-The API, publishing worker, billing workers, and media worker each have Compose process definitions. The full-stack Compose workflow runs Prisma migrations before the API and workers start. The host-based API workflow uses `npm run db:deploy` after starting PostgreSQL.
+The local SeaweedFS config has a bucket-scoped application identity and a separate admin identity used only by `storage-init`. The API uses the application credentials. Keep `OBJECT_STORAGE_AUTO_CREATE_BUCKET=false`; bucket creation is handled by the initializer. `OBJECT_STORAGE_ENDPOINT` must be `http://seaweedfs:8333` inside Compose, while host-run tools can reach the S3 service at `http://localhost:8333`.
+
+## Configuration references
+
+`compose.env.example` contains the required local Compose interpolation variables. `.env.compose` is ignored by Git. `.env.example` is for running the API directly on the host and is not needed by the full Compose development stack.

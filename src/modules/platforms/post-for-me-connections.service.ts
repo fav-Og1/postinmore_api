@@ -8,13 +8,13 @@ import { postForMeClient } from "./post-for-me.client.js";
 import { getPlatformConnectionResultUrl } from "../../config/platform-connection-redirect.js";
 import { publishRealtimeEvent } from "../notifications/notification.service.js";
 
-type Network = "facebook" | "instagram";
+type Network = "facebook" | "instagram" | "tiktok";
 type ProviderAccount = Record<string, unknown>;
-const platformFor = (network: Network) => network === "facebook" ? "FACEBOOK" as const : "INSTAGRAM" as const;
+const platformFor = (network: Network) => network === "facebook" ? "FACEBOOK" as const : network === "instagram" ? "INSTAGRAM" as const : "TIKTOK" as const;
 const asText = (value: unknown) => typeof value === "string" ? value : "";
 
 export async function beginPostForMeConnection(userId: string, organizationId: string, network: Network) {
-  if (!env.POST_FOR_ME_API_KEY) throw new AppError(503, "POST_FOR_ME_UNAVAILABLE", "Facebook and Instagram connections are temporarily unavailable");
+  if (!env.POST_FOR_ME_API_KEY) throw new AppError(503, "POST_FOR_ME_UNAVAILABLE", "Social account connections through Post for Me are temporarily unavailable");
   const member = await requireOrganizationMember(userId, organizationId);
   const grants = await prisma.membership.findUnique({ where: { id: member.id }, include: { permissions: true, categoryRoles: true } });
   if (!grants || !hasPermission({ membershipRole: member.role, isOrganizationOwner: member.organization.ownerUserId === userId, permissions: grants.permissions, categoryRoles: grants.categoryRoles }, "CONNECT_INTEGRATIONS", "SOCIAL")) throw new AppError(403, "ORGANIZATION_PERMISSION_DENIED", "You do not have permission to connect social accounts");
@@ -25,7 +25,7 @@ export async function beginPostForMeConnection(userId: string, organizationId: s
 
 export async function receivePostForMeCallback(input: { provider?: string; isSuccess?: string; accountIds?: string; error?: string }) {
   const network = input.provider?.toLowerCase();
-  if (network !== "facebook" && network !== "instagram") return getPlatformConnectionResultUrl("facebook", "failed", "Invalid provider");
+  if (network !== "facebook" && network !== "instagram" && network !== "tiktok") return getPlatformConnectionResultUrl("facebook", "failed", "Invalid provider");
   const platform = platformFor(network);
   const accountIds = (input.accountIds ?? "").split(",").filter((id) => /^[A-Za-z0-9_-]{1,255}$/.test(id)).slice(0, 20);
   if (input.isSuccess !== "true" || !accountIds.length) return getPlatformConnectionResultUrl(network, "failed", input.error ?? "Account authorization failed");
@@ -86,7 +86,7 @@ export async function receivePostForMeWebhook(input: { eventType: unknown; data:
   if (input.eventType !== "social.account.created" || !input.data || typeof input.data !== "object") return { received: true, ignored: true };
   const account = input.data as ProviderAccount;
   const network = typeof account.platform === "string" ? account.platform.toLowerCase() : "";
-  if (network !== "facebook" && network !== "instagram") return { received: true, ignored: true };
+  if (network !== "facebook" && network !== "instagram" && network !== "tiktok") return { received: true, ignored: true };
   const attemptId = asText(account.external_id);
   if (!/^[0-9a-f-]{36}$/i.test(attemptId)) return { received: true, ignored: true };
   const attempt = await prisma.postForMeConnectionAttempt.findUnique({ where: { id: attemptId } });

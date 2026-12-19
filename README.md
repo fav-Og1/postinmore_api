@@ -6,33 +6,27 @@ Backend workspace for Postinmore, a multi-tenant content publishing and distribu
 
 The architecture, TypeScript/Fastify API foundation, PostgreSQL/Prisma tenant schema, identity/session endpoints, organization administration, category-aware RBAC, invitations, ownership transfer, membership revocation, destination assignments, subscription/usage foundation, and Paystack checkout initialization are in place. Content workflows, integration authentication, publishing, billing verification/webhooks, and Paystack lifecycle synchronization remain queued in the numbered milestones. See [ARCHITECTURE.md](ARCHITECTURE.md) and the [docs index](docs/README.md).
 
-## Local prerequisites
+## Local development with Docker Compose
 
-- Node.js 24 LTS and npm
-- Docker Compose
-- A copy of `.env.example` named `.env` with local values
-
-## Start local dependencies
+Create a local Compose environment file once:
 
 ```powershell
-Copy-Item .env.example .env
-npm ci
-docker compose up -d postgres redis seaweedfs
-npm run db:generate
-npm run db:deploy
-docker compose up -d media-worker
-npm run dev
+Copy-Item compose.env.example .env.compose
 ```
 
-The API runs locally on Windows, outside Docker. PostgreSQL, Redis, SeaweedFS (S3-compatible media storage), and the dedicated media worker run in Docker. The API and media worker share the `media-processing` BullMQ queue. See [docs/09-local-development.md](docs/09-local-development.md) for ports, setup, and environment variables.
-
-Build and inspect the media worker image:
+Start PostgreSQL, Redis, SeaweedFS, the storage initializer, API, and all three workers with automatic TypeScript reload:
 
 ```powershell
-docker compose build media-worker
-docker compose exec media-worker ffmpeg -version
-docker compose exec media-worker ffprobe -version
+docker compose --env-file .env.compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 ```
+
+For later starts, the same command works; `--build` is only needed after Dockerfile or dependency changes. Stop the stack without deleting persistent data with:
+
+```powershell
+docker compose --env-file .env.compose -f docker-compose.yml -f docker-compose.dev.yml down
+```
+
+The base `docker-compose.yml` is the production stack used by Coolify. The development override adds local SeaweedFS and its bucket initializer, binds local-only ports, and runs the application processes in watch mode. See [docs/09-local-development.md](docs/09-local-development.md) for additional setup notes.
 
 ## Repository map
 
@@ -58,3 +52,6 @@ docs/           Numbered architecture and implementation documentation
 ## Architecture documentation
 
 Start with [ARCHITECTURE.md](ARCHITECTURE.md), then use [docs/README.md](docs/README.md) as the numbered table of contents. The docs cite requirement section numbers from both supplied prompts (for example, `Master Prompt 5–10` and `Paystack Prompt 7–12`).
+
+
+docker compose --env-file .env.compose -f docker-compose.yml -f docker-compose.dev.yml down

@@ -1,0 +1,119 @@
+# Local development override. Use with:
+# docker compose --env-file .env.compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+# Source files are mounted into the development image and tsx watch restarts on edits.
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+
+  redis:
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6380}:6379"
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.55
+    restart: unless-stopped
+    command: ["server", "-s3", "-s3.config=/etc/seaweedfs/s3.json", "-dir=/data", "-s3.port=8333", "-ip=0.0.0.0"]
+    ports:
+      - "127.0.0.1:${OBJECT_STORAGE_PORT:-8333}:8333"
+    expose:
+      - "8333"
+    volumes:
+      - object_storage_data:/data
+    configs:
+      - source: seaweed_s3_config
+        target: /etc/seaweedfs/s3.json
+        mode: 0444
+
+  storage-init:
+    image: amazon/aws-cli:2.44.3
+    restart: "no"
+    environment:
+      AWS_ACCESS_KEY_ID: ${SEAWEEDFS_ADMIN_ACCESS_KEY:-local_s3_admin_key}
+      AWS_SECRET_ACCESS_KEY: ${SEAWEEDFS_ADMIN_SECRET_KEY:-local_s3_admin_secret}
+      AWS_DEFAULT_REGION: ${OBJECT_STORAGE_REGION:-us-east-1}
+      OBJECT_STORAGE_BUCKET: ${OBJECT_STORAGE_BUCKET:-digital-saturation-media}
+    entrypoint: ["/bin/sh"]
+    command:
+      - "-c"
+      - |
+        i=0
+        while [ "$$i" -lt 30 ]; do
+          if aws --endpoint-url http://seaweedfs:8333 s3api head-bucket --bucket "$$OBJECT_STORAGE_BUCKET" >/dev/null 2>&1; then
+            exit 0
+          fi
+          i=$$((i + 1))
+          sleep 2
+        done
+        aws --endpoint-url http://seaweedfs:8333 s3api create-bucket --bucket "$$OBJECT_STORAGE_BUCKET"
+    depends_on:
+      seaweedfs:
+        condition: service_started
+
+  api:
+    build:
+      target: development
+    command: ["npm", "run", "dev"]
+    ports:
+      - "127.0.0.1:${API_PORT:-4000}:4000"
+    depends_on:
+      storage-init:
+        condition: service_completed_successfully
+    volumes: &dev-volumes
+      - .:/app
+      - /app/node_modules
+      - generated_data:/app/src/generated
+
+  publishing-worker:
+    build:
+      target: development
+    command: ["npm", "exec", "--", "tsx", "watch", "src/workers/publishing.worker.ts"]
+    volumes: *dev-volumes
+
+  billing-worker:
+    build:
+      target: development
+    command: ["npm", "exec", "--", "tsx", "watch", "src/workers/billing.worker.ts"]
+    volumes: *dev-volumes
+
+  media-worker:
+    build:
+      target: development
+    command: ["npm", "exec", "--", "tsx", "watch", "src/workers/media.worker.ts"]
+    depends_on:
+      storage-init:
+        condition: service_completed_successfully
+    volumes: *dev-volumes
+
+configs:
+  seaweed_s3_config:
+    content: |
+      {
+        "identities": [
+          {
+            "name": "postinmore-app",
+            "credentials": [{
+              "accessKey": "${OBJECT_STORAGE_ACCESS_KEY}",
+              "secretKey": "${OBJECT_STORAGE_SECRET_KEY}"
+            }],
+            "actions": [
+              "Read:${OBJECT_STORAGE_BUCKET}",
+              "List:${OBJECT_STORAGE_BUCKET}",
+              "Tagging:${OBJECT_STORAGE_BUCKET}",
+              "Write:${OBJECT_STORAGE_BUCKET}"
+            ]
+          },
+          {
+            "name": "postinmore-bucket-bootstrap",
+            "credentials": [{
+              "accessKey": "${SEAWEEDFS_ADMIN_ACCESS_KEY:-local_s3_admin_key}",
+              "secretKey": "${SEAWEEDFS_ADMIN_SECRET_KEY:-local_s3_admin_secret}"
+            }],
+            "actions": ["Admin"]
+          }
+        ]
+      }
+
+volumes:
+  object_storage_data:
+  generated_data:

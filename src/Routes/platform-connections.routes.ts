@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from "fastify";
 import { beginChannelOAuthController, completeChannelOAuthController } from "../Controllers/channel-oauth.controller.js";
 import { listPublishingCapabilitiesController } from "../Controllers/platform-capabilities.controller.js";
-import { beginFacebookConnectionController, beginInstagramConnectionController, postForMeCallbackController, postForMeWebhookController } from "../Controllers/post-for-me-connection.controller.js";
+import { beginFacebookConnectionController, beginInstagramConnectionController, beginTikTokPostForMeConnectionController, postForMeCallbackController, postForMeWebhookController } from "../Controllers/post-for-me-connection.controller.js";
 
 const organizationHeader = {
   type: "object",
@@ -16,6 +16,8 @@ export const platformConnectionsRoutes: FastifyPluginAsync = async (app) => {
   app.post("/facebook/start", { schema: { tags: ["integrations"], summary: "Start Facebook connection through Post for Me", headers: organizationHeader } }, beginFacebookConnectionController);
 
   app.post("/instagram/start", { schema: { tags: ["integrations"], summary: "Start Instagram connection through Post for Me", headers: organizationHeader } }, beginInstagramConnectionController);
+
+  app.post("/tiktok/post-for-me/start", { schema: { tags: ["integrations"], summary: "Start TikTok connection through Post for Me", headers: organizationHeader } }, beginTikTokPostForMeConnectionController);
 
   app.get("/post-for-me/callback", { config: { rateLimit: { max: 30, timeWindow: 60_000 } }, schema: { tags: ["integrations"], summary: "Receive the configured Post for Me OAuth callback" } }, postForMeCallbackController);
 

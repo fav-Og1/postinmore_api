@@ -26,7 +26,8 @@ Each numbered file has a stable position in the implementation reading order. Re
 - `src/types/`, `src/Utils/`: shared contracts and small utilities.
 - `src/generated/`: generated artifacts only.
 - `tests/`: unit, integration, concurrency, and provider contract suites.
-- `docker-compose.yml`: local PostgreSQL, Redis, SeaweedFS S3 storage; API remains outside Docker.
+- `docker-compose.yml`: production Coolify stack with API, workers, PostgreSQL, Redis, and migrations.
+- `docker-compose.dev.yml`: local SeaweedFS, storage initialization, local ports, and watched development processes.
 
 ## Numbering rule
 
@@ -35,4 +36,4 @@ The `NN-` prefix is the documentation order. The title and source section refere
 | 11 | [Content engine foundation](11-content-engine-foundation.md) | Master 6-18, 20-24 |
 | 12 | [Content engine frontend contract](12-content-engine-frontend-contract.md) | Frontend contract for content, connections, scheduling, and publishing |
 | 13 | [Post for Me integration](13-post-for-me-integration.md) | Facebook and Instagram OAuth, publishing, reconciliation, and membership UI context |
-| 14 | [Production deployment and architecture assessment](14-production-deployment-architecture.md) | Repository-verified production topology, Coolify setup, storage decision, environment configuration, migration procedure, and launch blockers |
+| 14 | [Production deployment and environment-aware Compose](14-production-deployment-architecture.md) | Production Coolify topology, local override, Contabo S3 configuration, environment classification, and deployment validation |

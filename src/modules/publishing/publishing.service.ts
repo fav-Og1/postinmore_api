@@ -9,7 +9,7 @@ import { decryptPlatformCredential } from "../platforms/credential-crypto.js";
 import { encryptPlatformCredential } from "../platforms/credential-crypto.js";
 import { env } from "../../config/env.js";
 import { socialAdapters } from "../platforms/social.adapters.js";
-import { PostForMeMetaAdapter } from "../platforms/post-for-me.adapter.js";
+import { PostForMeAdapter } from "../platforms/post-for-me.adapter.js";
 import { ProviderOperationError, type PlatformAdapter, type ProviderPublishInput, type ProviderPublishResult } from "../platforms/provider.contract.js";
 import { storageProvider } from "../media/storage.js";
 import { enqueuePublishing } from "./publishing.queue.js";
@@ -18,7 +18,7 @@ import { consumeXPostCredit, releaseXPostCredit, releaseXPostCreditByJob, reserv
 
 const adapters = new Map<string, PlatformAdapter>();
 for (const adapter of socialAdapters) adapters.set(adapter.platform, adapter);
-const postForMeAdapters = new Map<string, PlatformAdapter>([["FACEBOOK", new PostForMeMetaAdapter("FACEBOOK")], ["INSTAGRAM", new PostForMeMetaAdapter("INSTAGRAM")]]);
+const postForMeAdapters = new Map<string, PlatformAdapter>([["FACEBOOK", new PostForMeAdapter("FACEBOOK")], ["INSTAGRAM", new PostForMeAdapter("INSTAGRAM")], ["TIKTOK", new PostForMeAdapter("TIKTOK")]]);
 function dayKey(date = new Date()) { return date.toISOString().slice(0, 10); }
 function allowed(userId: string, organizationId: string, permission: "PUBLISH_NOW" | "SCHEDULE_PUBLISHING" | "VIEW_CONTENT" | "DELETE_CONTENT") {
   return requireOrganizationMember(userId, organizationId).then(async (member) => {

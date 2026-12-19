@@ -17,11 +17,15 @@ COPY prisma7.config.ts tsconfig.json ./
 COPY src ./src
 RUN npm run db:generate && npm run build
 
+FROM ghcr.io/binmgr/ffmpeg:9.1 AS ffmpeg
+
+FROM build AS development
+COPY --from=ffmpeg --chmod=755 /usr/local/bin/ffmpeg /usr/local/bin/ffmpeg
+COPY --from=ffmpeg --chmod=755 /usr/local/bin/ffprobe /usr/local/bin/ffprobe
+
 FROM build AS runtime-deps
 RUN npm prune --omit=dev \
     && mkdir -p /tmp/postinmore-media
-
-FROM ghcr.io/binmgr/ffmpeg:9.1 AS ffmpeg
 
 FROM node-base AS runtime
 WORKDIR /app
